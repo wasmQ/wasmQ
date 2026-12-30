@@ -41,10 +41,10 @@ docker-build-image: docker-build
 
 # Publishes the Docker image to the GitHub Container Registry
 docker-publish-image:
-    docker tag wasmq:$(cargo tag current) ghcr.io/leoborai/wasmq:$(cargo tag current)
-    docker tag wasmq:$(cargo tag current) ghcr.io/leoborai/wasmq:latest
-    docker push ghcr.io/leoborai/wasmq:$(cargo tag current)
-    docker push ghcr.io/leoborai/wasmq:latest
+    docker tag wasmq:$(cargo tag current) ghcr.io/wasmq/wasmq:$(cargo tag current)
+    docker tag wasmq:$(cargo tag current) ghcr.io/wasmq/wasmq:latest
+    docker push ghcr.io/wasmq/wasmq:$(cargo tag current)
+    docker push ghcr.io/wasmq/wasmq:latest
 
 # Runs the Docker image locally
 docker-run-image: docker-build-image
@@ -53,6 +53,10 @@ docker-run-image: docker-build-image
 # Runs clippy and fmt on the entire workspace
 fmt:
     cargo clippy --fix --workspace --allow-dirty --allow-staged && cargo fmt
+
+# Checks advisories, licenses, bans and sources using `cargo-deny`
+deny:
+    cargo deny --workspace check
 
 # Uses `sqlx` CLI to perform database metadata retrieval
 sqlx-prepare:

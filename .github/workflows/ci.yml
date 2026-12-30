@@ -10,6 +10,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  deny:
+    name: Dependency Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Run Cargo Deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+
   cq:
     name: Codebase Quality
     runs-on: ubuntu-latest
