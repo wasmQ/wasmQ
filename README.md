@@ -16,11 +16,11 @@
 A Docker image is available as well. You can pull it from GitHub Container Registry.
 
 ```bash
-docker pull ghcr.io/leoborai/wasmq:latest
+docker pull ghcr.io/wasmq/wasmq:latest
 ```
 
 ```bash
-docker run -p 6283:6283 ghcr.io/leoborai/wasmq
+docker run -p 6283:6283 ghcr.io/wasmq/wasmq
 ```
 
 Then use `wasmq` CLI as regularly. `wasmq` CLI will perform requests to the `wasmq`
@@ -33,8 +33,8 @@ server running inside the Docker container.
 If you are getting:
 
 ```bash
-docker pull ghcr.io/leoborai/wasmq:latest
-Error response from daemon: Head "https://ghcr.io/v2/leoborai/wasmq/manifests/latest": denied: denied
+docker pull ghcr.io/wasmq/wasmq:latest
+Error response from daemon: Head "https://ghcr.io/v2/wasmq/wasmq/manifests/latest": denied: denied
 ```
 
 This is likely to be related to GHCR Credentials in your environment.
@@ -46,7 +46,7 @@ docker logout ghcr.io
 
 ### GitHub Releases
 
-You can also download precompiled binaries from the [GitHub Releases](https://githeub.com/LeoBorai/wasmq/releases) page.
+You can also download precompiled binaries from the [GitHub Releases](https://github.com/wasmQ/wasmQ/releases) page.
 
 ## Development
 

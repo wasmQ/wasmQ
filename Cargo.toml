@@ -12,7 +12,7 @@ description = "🦀🧡🧉"
 documentation = "https://docs.rs/wasmq"
 keywords = ["job", "queue", "scheduler", "wasm"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/LeoBorai/wasmq"
+repository = "https://github.com/wasmQ/wasmQ"
 readme = "./README.md"
 
 [workspace.dependencies]

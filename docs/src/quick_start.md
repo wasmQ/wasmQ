@@ -44,19 +44,19 @@ Run a wasmq instance, you can either run it in Docker or locally.
 ### Docker
 
 ```bash
-docker pull ghcr.io/leoborai/wasmq:latest
-docker run -p 6283:6283 ghcr.io/leoborai/wasmq
+docker pull ghcr.io/wasmq/wasmq:latest
+docker run -p 6283:6283 ghcr.io/wasmq/wasmq
 ```
 
 > You can find more details on the GitHub's Docker
-> container [summary page](https://github.com/LeoBorai/wasmq/pkgs/container/wasmq).
+> container [summary page](https://github.com/wasmQ/wasmQ/pkgs/container/wasmq).
 
 ### Locally
 
 Binaries for `wasmq` are published as part of the GitHub
 Action workflow for Release.
 
-Visit the [releases page](https://github.com/LeoBorai/wasmq/releases) for more details.
+Visit the [releases page](https://github.com/wasmQ/wasmQ/releases) for more details.
 
 ```bash
 wasmq run
