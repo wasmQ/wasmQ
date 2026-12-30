@@ -54,6 +54,10 @@ docker-run-image: docker-build-image
 fmt:
     cargo clippy --fix --workspace --allow-dirty --allow-staged && cargo fmt
 
+# Checks advisories, licenses, bans and sources using `cargo-deny`
+deny:
+    cargo deny --workspace check
+
 # Uses `sqlx` CLI to perform database metadata retrieval
 sqlx-prepare:
     cargo sqlx prepare --workspace

@@ -1,6 +1,7 @@
 [package]
 name = "wasmq-config"
 edition.workspace = true
+license.workspace = true
 version.workspace = true
 authors.workspace = true
 description.workspace = true
