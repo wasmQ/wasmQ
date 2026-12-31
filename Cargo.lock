@@ -4648,7 +4648,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4661,7 +4661,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq-cli"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "axum",
@@ -4691,7 +4691,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq-config"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "serde",
@@ -4700,7 +4700,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq-executor"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "bytes",
@@ -4716,7 +4716,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq-ipc"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "prost",
@@ -4734,7 +4734,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq-repository"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4747,7 +4747,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq-scheduler"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -4763,7 +4763,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq-storage"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4781,7 +4781,7 @@ dependencies = [
 
 [[package]]
 name = "wasmq-task"
-version = "0.0.0-pre.c0b85b8"
+version = "0.0.0-pre.f8717be"
 dependencies = [
  "proc-macro2",
  "quote",
