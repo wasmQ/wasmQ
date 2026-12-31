@@ -49,7 +49,7 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 - Add a per-job wall-clock timeout.
 - Add `StoreLimitsBuilder` caps for memory, tables, instances.
 
-### [ ] 1.5 Docker image cannot start
+### [x] 1.5 Docker image cannot start
 **Where:** `docker/Dockerfile:5`
 
 **Issue:** `ENTRYPOINT ["/opt/wasmq", "start"]`, but no `start` subcommand exists — the CLI has `run` (`src/cli/src/cli/cmd.rs:22`); `hub start` is dead, uncompiled code (see 5.1). The published image and the README/quick-start `docker run -p 6283:6283 ...` instructions fail immediately.
