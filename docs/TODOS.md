@@ -9,7 +9,7 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 
 ## 1. Critical
 
-### [ ] 1.1 Jobs with no attempts left run forever, every 30 seconds
+### [x] 1.1 Jobs with no attempts left run forever, every 30 seconds
 **Where:** `src/scheduler/src/lib.rs:151-183,187-226`, `src/storage/src/backend/sqlite.rs:189-254`, migration `CHECK (attempts <= max_attempts)`
 
 **Issue:** `load_failed_jobs` doesn't filter `attempts < max_attempts`. `dispatch_job` sends `ClaimJob` with fire-and-forget `ipc.send` and never checks whether the claim succeeded, so it always sends `ExecuteJob` next. `claim_job` correctly refuses jobs at `max_attempts`, but nobody reads that refusal. When the job then finishes, `update_job_completed` does `attempts = attempts + 1`, which violates `CHECK (attempts <= max_attempts)` and fails silently — status stays `failed` — so the next 30 s `periodic_reload` picks it up again, forever. Every retry has real side effects (e.g. the `http` example task re-sends its POST).
@@ -19,7 +19,7 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 - Add `AND attempts < max_attempts` to the failed-jobs query, or introduce a terminal `dead` status once attempts are exhausted.
 - Make `update_job_completed` conditional on `status IN ('claimed','running') AND claimed_by = ?` so a stale/duplicate completion can't corrupt state.
 
-### [ ] 1.2 Claims don't guard dispatch, so jobs can run twice
+### [x] 1.2 Claims don't guard dispatch, so jobs can run twice
 **Where:** `src/scheduler/src/lib.rs:195-211`
 
 **Issue:** Same root cause as 1.1 — the claim result is never checked. `load_scheduled_jobs` dedupes only against the in-memory heap, not the DB. A job already dispatched but not yet reflected in storage as claimed can be re-queued and dispatched a second time; since the claim is ignored, both executions run. The SQL claim is already atomic (see the `concurrent_claim_does_not_duplicate` test in `sqlite.rs`) — the scheduler just never uses that guarantee.
@@ -89,7 +89,7 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 
 **Fix:** Add a `--config <path>` flag to `wasmq run` (mirroring the `component *` subcommands). Wire `check_interval_secs` into the scheduler's constants. Add a semaphore or bounded queue in the executor sized by `max_concurrent_jobs`. Either implement the `Memory` backend or remove the config field and document SQLite as the only backend.
 
-### [ ] 2.4 Startup race between hub and child processes
+### [x] 2.4 Startup race between hub and child processes
 **Where:** `src/cli/src/process/hub.rs:55-92`, `src/ipc/src/transport/unix_socket.rs:24,184-213`
 
 **Issue:** `spawn_processes` starts children then immediately calls `wait_for_components`, which retries connecting only 3 times with 10 ms/20 ms backoff (~30 ms total). Children need to exec, init tracing, open SQLite, run migrations before binding their socket — routinely longer than 30 ms. `wasmq run` then fails with "Failed to connect ... after 3 retries".

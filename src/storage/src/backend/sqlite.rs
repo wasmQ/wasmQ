@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use sqlx::FromRow;
@@ -160,6 +160,10 @@ impl super::Backend for SqliteBackend {
             sql.push_str(" AND scheduled_at <= ?");
         }
 
+        if query.retryable {
+            sql.push_str(" AND attempts < max_attempts");
+        }
+
         if query.limit.is_some() {
             sql.push_str(" ORDER BY scheduled_at LIMIT ?");
         }
@@ -191,7 +195,7 @@ impl super::Backend for SqliteBackend {
         let result_json = serde_json::to_string(&result)?;
         let completed_at = into_unix_timestamp(SystemTime::now())?;
 
-        match &result {
+        let update = match &result {
             JobResult::Success(_) => {
                 sqlx::query(
                     r#"UPDATE jobs
@@ -200,13 +204,13 @@ impl super::Backend for SqliteBackend {
                             result = ?,
                             completed_at = ?,
                             attempts = attempts + 1
-                        WHERE id = ?"#,
+                        WHERE id = ? AND status IN ('claimed', 'running')"#,
                 )
                 .bind(result_json)
                 .bind(completed_at)
                 .bind(id)
                 .execute(&self.pool)
-                .await?;
+                .await?
             }
             JobResult::Failure(error) => {
                 sqlx::query(
@@ -217,15 +221,19 @@ impl super::Backend for SqliteBackend {
                             completed_at = ?,
                             attempts = attempts + 1,
                             errors = json_insert(errors, '$[#]', ?)
-                        WHERE id = ?"#,
+                        WHERE id = ? AND status IN ('claimed', 'running')"#,
                 )
                 .bind(result_json)
                 .bind(completed_at)
                 .bind(error)
                 .bind(id)
                 .execute(&self.pool)
-                .await?;
+                .await?
             }
+        };
+
+        if update.rows_affected() == 0 {
+            bail!("Job is not claimed or running");
         }
 
         Ok(())
@@ -252,6 +260,30 @@ impl super::Backend for SqliteBackend {
         .await?
         .try_into()
     }
+
+    async fn release_job(&self, job_id: Ulid) -> Result<()> {
+        let update = sqlx::query(
+            r#"
+            UPDATE jobs
+            SET
+                status = 'scheduled',
+                claimed_at = NULL,
+                claimed_by = NULL
+            WHERE
+                id = ?
+                AND status = 'claimed'
+            "#,
+        )
+        .bind(job_id.to_string())
+        .execute(&self.pool)
+        .await?;
+
+        if update.rows_affected() == 0 {
+            bail!("Job is not claimed");
+        }
+
+        Ok(())
+    }
 }
 
 fn into_unix_timestamp(time: SystemTime) -> Result<i64> {
@@ -275,7 +307,7 @@ mod tests {
     use serde_json::json;
     use ulid::Ulid;
 
-    use wasmq::proto::job::{Job, JobStatus};
+    use wasmq::proto::job::{Job, JobQuery, JobResult, JobStatus};
     use wasmq::proto::task::TaskIdentifier;
 
     use super::SqliteBackend;
@@ -369,5 +401,78 @@ mod tests {
 
         assert_eq!(claimed.claimed_by.as_deref(), Some(worker_id.as_str()));
         assert!(claimed.claimed_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn released_job_can_be_claimed_again() {
+        let (backend, _dir) = make_backend().await;
+        let id = backend.create_job(make_job()).await.expect("create_job").id;
+
+        assert!(backend.release_job(id).await.is_err(), "nothing to release");
+
+        backend.claim_job(id, "a".into()).await.expect("claim");
+        backend.release_job(id).await.expect("release");
+
+        let job = backend.claim_job(id, "b".into()).await.expect("reclaim");
+        assert_eq!(job.claimed_by.as_deref(), Some("b"));
+        assert_eq!(job.attempts, 0);
+    }
+
+    #[tokio::test]
+    async fn completion_requires_an_active_claim() {
+        let (backend, _dir) = make_backend().await;
+        let id = backend.create_job(make_job()).await.expect("create_job").id;
+        let success = JobResult::Success(json!(1));
+
+        assert!(
+            backend
+                .update_job_completed(id, success.clone())
+                .await
+                .is_err()
+        );
+
+        backend.claim_job(id, "a".into()).await.expect("claim");
+        backend
+            .update_job_completed(id, success)
+            .await
+            .expect("complete");
+
+        // A late duplicate must not overwrite the recorded outcome
+        let late = JobResult::Failure("late".into());
+        assert!(backend.update_job_completed(id, late).await.is_err());
+        assert!(backend.release_job(id).await.is_err());
+        assert!(backend.claim_job(id, "b".into()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn retryable_query_skips_exhausted_jobs() {
+        let (backend, _dir) = make_backend().await;
+        let mut exhausted = make_job();
+        exhausted.set_max_attempts(1).expect("max_attempts");
+        let retryable = make_job();
+        let retryable_id = retryable.id;
+
+        for job in [exhausted, retryable] {
+            let id = backend.create_job(job).await.expect("create_job").id;
+            backend.claim_job(id, "a".into()).await.expect("claim");
+            backend
+                .update_job_completed(id, JobResult::Failure("boom".into()))
+                .await
+                .expect("fail");
+        }
+
+        let jobs = backend
+            .retrieve_jobs(JobQuery {
+                status: Some(JobStatus::Failed),
+                min_time: None,
+                max_time: None,
+                limit: Some(10),
+                retryable: true,
+            })
+            .await
+            .expect("retrieve_jobs");
+        let ids: Vec<_> = jobs.iter().map(|job| job.id).collect();
+
+        assert_eq!(ids, [retryable_id]);
     }
 }

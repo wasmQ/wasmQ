@@ -238,7 +238,12 @@ impl Transport for UnixSocketTransport {
             pending.insert(msg.id, tx);
         }
 
-        self.send_message_internal(&msg).await?;
+        if let Err(err) = self.send_message_internal(&msg).await {
+            // Never sent, so no response will come to clean this up
+            self.pending_responses.lock().await.remove(&msg.id);
+            return Err(err);
+        }
+
         let response = timeout(REQUEST_TIMEOUT, rx).await;
 
         match response {
