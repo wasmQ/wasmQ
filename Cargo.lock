@@ -3744,6 +3744,7 @@ dependencies = [
  "clap",
  "humantime",
  "include_dir",
+ "rustix",
  "serde",
  "serde_json",
  "tabled",
