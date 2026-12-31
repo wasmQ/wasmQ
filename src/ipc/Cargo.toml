@@ -13,13 +13,17 @@ path = "src/lib.rs"
 
 [dependencies]
 anyhow = { workspace = true }
-async-trait = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
+prost = { workspace = true }
+prost-types = { workspace = true }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
-tracing = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
-ulid = { workspace = true, features = ["serde"] }
+tokio = { workspace = true, features = ["net"] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic = { workspace = true }
+tonic-prost = { workspace = true }
+ulid = { workspace = true }
 
 wasmq = { workspace = true }
-wasmq-repository = { workspace = true }
+
+[build-dependencies]
+protox = { workspace = true }
+tonic-prost-build = { workspace = true }

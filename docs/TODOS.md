@@ -70,7 +70,7 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 - Add a lease/reaper: periodically re-queue jobs where `claimed_at < now - lease_duration`.
 - Add a terminal `dead` status for exhausted retries (ties into 1.1).
 
-### [ ] 2.2 Only executor 0 is ever used
+### [x] 2.2 Only executor 0 is ever used
 **Where:** `src/cli/src/cli/cmd/component/scheduler.rs:23`, `src/cli/src/process/hub.rs:115`
 
 **Issue:** `SchedulerProcess::new(transport, 1)` hardcodes `executor_count = 1`, so round-robin dispatch always targets executor 0. `Hub::wait_for_components` only pings `0..1`. Extra executors spawn per `config.executors.count` but never get work, and startup failures in executor N>0 go unnoticed.
@@ -110,14 +110,14 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 
 **Fix:** Default to `$XDG_RUNTIME_DIR` or a per-session `TempDir`; create the directory `0700`; refuse to start if a live socket already answers a `Ping`.
 
-### [ ] 2.7 IPC listener can busy-loop
+### [x] 2.7 IPC listener can busy-loop
 **Where:** `src/ipc/src/channel.rs:34-53`
 
 **Issue:** `IpcServer::listen` loops on `transport.recv()`, and on error just `eprintln!`s and continues. `UnixSocketTransport::recv` only errors when its channel is permanently closed, so the loop spins at 100% CPU flooding stderr.
 
 **Fix:** Break out of the loop (or propagate the error) when `recv()` fails instead of continuing.
 
-### [ ] 2.8 Oversized IPC messages hang the sender
+### [x] 2.8 Oversized IPC messages hang the sender
 **Where:** `src/ipc/src/transport/unix_socket.rs:167-180,129-136`
 
 **Issue:** Sender casts `serialized.len() as u32` with no check against `MAX_MESSAGE_SIZE` (10 MB) before sending. A too-large message goes out, the receiver bails with "Message too large", and the caller of `request()` waits the full 30 s timeout for a generic error. Lengths above 4 GiB silently truncate. Compounded by `GET /api/v0/jobs` returning *every* job unpaginated (see 3.3) — once that serializes past 10 MB, listing jobs breaks outright.
@@ -131,7 +131,7 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 
 **Fix:** Add a `next_attempt_at` column, computed with exponential backoff on each failure; have `load_failed_jobs` filter on it instead of picking up all failed jobs immediately.
 
-### [ ] 2.10 Storage handles messages one at a time
+### [x] 2.10 Storage handles messages one at a time
 **Where:** `src/storage/src/lib.rs:50-63`
 
 **Issue:** Every message is `await`ed inline in the receive loop, so one slow query blocks everything else — including health pings (30 s timeout) and the (currently unchecked, see 1.1/1.2) `ClaimJob`. Also: `handle_message` takes `&mut self` without needing it; each message is `clone()`d only to read `from`/`id` afterward.

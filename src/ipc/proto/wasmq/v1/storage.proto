@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package wasmq.v1;
+
+import "google/protobuf/timestamp.proto";
+import "wasmq/v1/job.proto";
+
+// Owns job state. Called by the Hub, the Scheduler and Executors.
+service StorageService {
+  rpc Ping(PingRequest) returns (PingResponse);
+  rpc StoreJob(StoreJobRequest) returns (StoreJobResponse);
+  rpc QueryJobs(QueryJobsRequest) returns (QueryJobsResponse);
+  // Takes a job for execution. At most one caller gets it.
+  rpc ClaimJob(ClaimJobRequest) returns (ClaimJobResponse);
+  // Returns a claimed job to `scheduled`.
+  rpc ReleaseJob(ReleaseJobRequest) returns (ReleaseJobResponse);
+  // Records the outcome of a claimed job.
+  rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse);
+}
+
+message PingRequest {}
+message PingResponse {}
+
+message StoreJobRequest {
+  Job job = 1;
+}
+message StoreJobResponse {
+  Job job = 1;
+}
+
+message QueryJobsRequest {
+  optional JobStatus status = 1;
+  google.protobuf.Timestamp min_time = 2;
+  google.protobuf.Timestamp max_time = 3;
+  optional uint64 limit = 4;
+  // Only match jobs with attempts left
+  bool retryable = 5;
+}
+message QueryJobsResponse {
+  repeated Job jobs = 1;
+}
+
+message ClaimJobRequest {
+  string job_id = 1;
+  string claimed_by = 2;
+}
+message ClaimJobResponse {
+  // Unset when the claim is refused: the job is already taken, finished or out
+  // of attempts.
+  Job job = 1;
+}
+
+message ReleaseJobRequest {
+  string job_id = 1;
+}
+message ReleaseJobResponse {}
+
+message CompleteJobRequest {
+  string job_id = 1;
+  JobResult result = 2;
+}
+message CompleteJobResponse {}

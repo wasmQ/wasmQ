@@ -20,7 +20,7 @@ pub async fn run_server(
     hub: Arc<Hub>,
     repo: Arc<TaskRepository>,
 ) -> Result<()> {
-    let services = Arc::new(Services::new(Arc::clone(&config), hub, repo));
+    let services = Arc::new(Services::new(hub, repo));
     let app = Router::new().merge(routes(services));
     let listener = TcpListener::bind("0.0.0.0:6283").await?;
 

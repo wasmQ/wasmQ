@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package wasmq.v1;
+
+import "wasmq/v1/job.proto";
+
+// Hands out due jobs. Called by Executors and the Hub.
+service SchedulerService {
+  // Registers an executor and streams the jobs it must run. Jobs are already
+  // claimed. The executor stays registered while the stream is open.
+  rpc Subscribe(SubscribeRequest) returns (stream SubscribeResponse);
+  // Lists the executors with an open subscription.
+  rpc ListExecutors(ListExecutorsRequest) returns (ListExecutorsResponse);
+}
+
+message SubscribeRequest {
+  uint32 executor_id = 1;
+}
+message SubscribeResponse {
+  Job job = 1;
+}
+
+message ListExecutorsRequest {}
+message ListExecutorsResponse {
+  repeated uint32 executor_ids = 1;
+}

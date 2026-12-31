@@ -5,10 +5,9 @@ use clap::Parser;
 
 use tracing::debug;
 use wasmq_config::Config;
-use wasmq_ipc::protocol::ProcessType;
 
-use crate::process::scheduler::SchedulerProcess;
-use crate::transport::make_transport;
+use crate::process::scheduler;
+use crate::transport::socket_dir;
 
 #[derive(Debug, Parser)]
 pub struct SchedulerSpawnOpt {
@@ -19,12 +18,8 @@ pub struct SchedulerSpawnOpt {
 impl SchedulerSpawnOpt {
     pub async fn exec(&self) -> Result<()> {
         let config = Config::from_file(&self.config)?;
-        let transport = make_transport(config.clone(), ProcessType::Scheduler).await?;
-        let mut scheduler = SchedulerProcess::new(transport, 1).await?;
 
         debug!("Starting scheduler process…");
-        scheduler.run().await?;
-
-        Ok(())
+        scheduler::run(socket_dir(&config)).await
     }
 }

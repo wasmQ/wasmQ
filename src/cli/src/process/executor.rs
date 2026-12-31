@@ -1,49 +1,72 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use tokio::sync::RwLock;
-use tracing::{debug, error};
+use tokio::time::sleep;
+use tracing::{debug, error, warn};
 
 use wasmq::proto::job::{Job, JobResult};
 use wasmq::proto::task::TaskIdentifier;
 use wasmq_executor::Executor;
-use wasmq_ipc::channel::IpcServer;
-use wasmq_ipc::protocol::{Message, MessagePayload, ProcessType};
-use wasmq_ipc::transport::Transport;
+use wasmq_ipc::client::{SchedulerClient, StorageClient};
 use wasmq_repository::TaskRepository;
 
+const RESUBSCRIBE_INTERVAL: Duration = Duration::from_secs(1);
+
 pub struct ExecutorProcess {
-    id: usize,
-    ipc: Arc<IpcServer>,
+    id: u32,
+    scheduler: SchedulerClient,
+    storage: StorageClient,
     executor: Arc<Executor>,
     repository: TaskRepository,
     cache: Arc<RwLock<HashMap<TaskIdentifier, Bytes>>>,
 }
 
 impl ExecutorProcess {
-    pub async fn new(transport: Box<dyn Transport>, id: usize) -> Result<Self> {
+    pub async fn new(socket_dir: &Path, id: u32) -> Result<Self> {
         let cache = Arc::new(RwLock::new(HashMap::new()));
         let executor = Arc::new(Executor::new());
         let repository = TaskRepository::local().await?;
-        let ipc = Arc::new(IpcServer::new(ProcessType::Executor(id), transport));
+        let scheduler = SchedulerClient::new(socket_dir)?;
+        let storage = StorageClient::new(socket_dir)?;
 
         Ok(Self {
             id,
-            ipc,
+            scheduler,
+            storage,
             executor,
             repository,
             cache,
         })
     }
 
-    pub async fn run(&mut self) -> Result<()> {
-        tokio::select! {
-            Err(err) = self.message_consumer() => {
-                bail!("Executor message consumer failed. {:#?}", err);
+    /// Runs the jobs streamed by the Scheduler, subscribing again if the stream ends
+    pub async fn run(&self) -> Result<()> {
+        loop {
+            if let Err(err) = self.consume_jobs().await {
+                warn!(?err, "Lost subscription to Scheduler");
+            }
+
+            sleep(RESUBSCRIBE_INTERVAL).await;
+        }
+    }
+
+    async fn consume_jobs(&self) -> Result<()> {
+        let mut jobs = self.scheduler.subscribe(self.id).await?;
+
+        while let Some(job) = jobs.next().await? {
+            let job_id = job.id;
+
+            if let Err(err) = self.execute(job).await {
+                error!(?err, %job_id, "Failed to start job");
             }
         }
+
+        bail!("Scheduler closed the stream");
     }
 
     /// Load module on-demand with caching
@@ -78,30 +101,21 @@ impl ExecutorProcess {
     }
 
     pub async fn execute(&self, job: Job) -> Result<()> {
-        let ipc = Arc::clone(&self.ipc);
+        let storage = self.storage.clone();
         let executor = Arc::clone(&self.executor);
         let tid = job.task.clone();
         let exid = self.id;
         let job_id = job.id;
         let args = job.args.clone();
-        let process_type = self.process_type();
         let task = match self.get_or_load_module(&tid).await {
             Ok(m) => m,
             Err(err) => {
                 error!(?err, ?tid, "Failed to load WASM Task");
 
-                if let Err(err) = ipc
-                    .request(Message::new(
-                        process_type,
-                        ProcessType::Storage,
-                        MessagePayload::JobCompleted(
-                            job_id,
-                            JobResult::Failure(format!("Task load failed: {}", err)),
-                        ),
-                    ))
-                    .await
-                {
-                    error!(?err, "Failed to send message to Storage");
+                let result = JobResult::Failure(format!("Task load failed: {}", err));
+
+                if let Err(err) = storage.complete_job(job_id, result).await {
+                    error!(?err, %job_id, "Failed to report job result to Storage");
                 }
 
                 bail!("Failed to load module: {}", err);
@@ -122,62 +136,11 @@ impl ExecutorProcess {
                 }
             };
 
-            if let Err(err) = ipc
-                .request(Message::new(
-                    process_type,
-                    ProcessType::Storage,
-                    MessagePayload::JobCompleted(job_id, job_result),
-                ))
-                .await
-            {
-                error!(?err, "Failed to send JobCompleted message to Storage");
+            if let Err(err) = storage.complete_job(job_id, job_result).await {
+                error!(?err, %job_id, "Failed to report job result to Storage");
             }
         });
 
         Ok(())
-    }
-
-    async fn message_consumer(&self) -> Result<()> {
-        let ipc_clone = Arc::clone(&self.ipc);
-
-        tokio::spawn(async move {
-            let _ = ipc_clone.listen().await;
-        });
-
-        let rx = self.ipc.receiver().await;
-        let mut rx = rx.lock().await;
-
-        while let Some(msg) = rx.recv().await {
-            if let Some(response) = self.handle_message(msg.clone()).await {
-                let response_msg = Message::new(ProcessType::Executor(self.id), msg.from, response)
-                    .reply_to(msg.id)
-                    .to_owned();
-
-                if let Err(err) = self.ipc.send(response_msg).await {
-                    eprintln!(
-                        "Error while sending message from Executor to IPC. {:#?}",
-                        err
-                    );
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    async fn handle_message(&self, msg: Message) -> Option<MessagePayload> {
-        match msg.payload {
-            MessagePayload::ExecuteJob(job) => match self.execute(job.clone()).await {
-                Ok(()) => Some(MessagePayload::JobAccepted(job.id)),
-                Err(err) => Some(MessagePayload::JobFailed(job.id, err.to_string())),
-            },
-            MessagePayload::Ping => Some(MessagePayload::Pong),
-            MessagePayload::Shutdown => Some(MessagePayload::ShutdownAck),
-            _ => None,
-        }
-    }
-
-    fn process_type(&self) -> ProcessType {
-        ProcessType::Executor(self.id)
     }
 }

@@ -6,7 +6,6 @@ use serde_json::Value;
 use wasmq::proto::task::TaskIdentifier;
 
 use wasmq::proto::job::Job;
-use wasmq_ipc::protocol::{Message, MessagePayload, ProcessType};
 
 use crate::server::api::v0::ApiError;
 use crate::server::state::SharedServices;
@@ -42,32 +41,15 @@ pub async fn handler(
         })?;
     }
 
-    let msg = Message::new(
-        ProcessType::Hub,
-        ProcessType::Storage,
-        MessagePayload::StoreJob(job.clone()),
-    );
-
-    let message = services
+    let job = services
         .hub
-        .ipc()
-        .request(msg)
+        .storage()
+        .store_job(job)
         .await
-        .map_err(|e| e.to_string())
         .map_err(|err| ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: err,
+            message: err.to_string(),
         })?;
 
-    match message.payload {
-        MessagePayload::JobStored(Ok(job)) => Ok(Json(job)),
-        MessagePayload::JobStored(Err(message)) => Err(ApiError {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message,
-        }),
-        _ => Err(ApiError {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: String::from("Unexpected response from storage service"),
-        }),
-    }
+    Ok(Json(job))
 }
