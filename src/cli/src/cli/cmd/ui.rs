@@ -1,0 +1,117 @@
+mod app;
+mod components;
+mod pages;
+
+use std::io::{IsTerminal, stdin, stdout};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use clap::Parser;
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{self, Event};
+use tokio::sync::mpsc::{Receiver, Sender, channel};
+use tokio::time::{MissedTickBehavior, interval, timeout};
+
+use wasmq::client::Client;
+
+use self::app::{App, Update};
+use crate::process::pid_file::running_pid;
+use crate::utils::{shutdown_signal, wasmq_home};
+
+const URL: &str = "http://localhost:6283";
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const POLL_TIMEOUT: Duration = Duration::from_secs(5);
+const REDRAW_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Parser)]
+pub struct UiOpt {}
+
+impl UiOpt {
+    pub async fn exec(&self) -> Result<()> {
+        if !stdin().is_terminal() || !stdout().is_terminal() {
+            bail!("`wasmq ui` needs an interactive terminal");
+        }
+
+        let terminal = ratatui::try_init().context("Failed to set up the terminal")?;
+        let result = run(terminal).await;
+        ratatui::restore();
+
+        result
+    }
+}
+
+async fn run(mut terminal: DefaultTerminal) -> Result<()> {
+    let mut app = App::new(URL);
+    let mut events = read_events();
+    let mut updates = poll_updates();
+    // Keeps relative times current between updates
+    let mut redraw = interval(REDRAW_INTERVAL);
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
+
+    while !app.should_quit() {
+        terminal.draw(|frame| pages::draw(frame, &mut app))?;
+
+        tokio::select! {
+            event = events.recv() => match event.context("Terminal input closed")?? {
+                Event::Key(key) if key.is_press() => app.on_key(key),
+                _ => {}
+            },
+            Some(update) = updates.recv() => app.on_update(update),
+            _ = redraw.tick() => {}
+            _ = &mut shutdown => break,
+        }
+    }
+
+    Ok(())
+}
+
+/// Reads on a plain thread because Tokio waits for blocking reads on shutdown
+fn read_events() -> Receiver<std::io::Result<Event>> {
+    let (tx, rx) = channel(16);
+
+    thread::spawn(move || {
+        loop {
+            let event = event::read();
+            let failed = event.is_err();
+
+            if tx.blocking_send(event).is_err() || failed {
+                break;
+            }
+        }
+    });
+
+    rx
+}
+
+/// Polls the running instance. Keeps trying, so the UI connects once there is one.
+fn poll_updates() -> Receiver<Update> {
+    let (tx, rx) = channel(1);
+    tokio::spawn(poll(tx));
+    rx
+}
+
+async fn poll(tx: Sender<Update>) {
+    let client = Client::new(URL);
+    let mut interval = interval(POLL_INTERVAL);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    loop {
+        interval.tick().await;
+
+        let jobs = match timeout(POLL_TIMEOUT, client.api.v0.jobs.retrieve()).await {
+            Ok(result) => result.map_err(|err| format!("{err:#}")),
+            Err(_) => Err(format!("No response after {POLL_TIMEOUT:?}")),
+        };
+        // There is no PID when the instance runs elsewhere, such as in Docker
+        let pid = wasmq_home()
+            .and_then(|home| running_pid(&home))
+            .ok()
+            .flatten();
+
+        if tx.send(Update { jobs, pid }).await.is_err() {
+            break;
+        }
+    }
+}

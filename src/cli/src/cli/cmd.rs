@@ -4,6 +4,7 @@ pub mod run;
 pub mod status;
 pub mod stop;
 pub mod task;
+pub mod ui;
 
 use anyhow::Result;
 use clap::Parser;
@@ -14,6 +15,7 @@ use crate::cli::cmd::run::RunOpt;
 use crate::cli::cmd::status::StatusOpt;
 use crate::cli::cmd::stop::StopOpt;
 use crate::cli::cmd::task::TaskCmd;
+use crate::cli::cmd::ui::UiOpt;
 
 #[derive(Debug, Parser)]
 pub enum Cmd {
@@ -31,6 +33,8 @@ pub enum Cmd {
     /// Task management and development
     #[clap(subcommand)]
     Task(TaskCmd),
+    /// Terminal UI to browse Jobs
+    Ui(UiOpt),
 }
 
 impl Cmd {
@@ -42,6 +46,7 @@ impl Cmd {
             Cmd::Status(cmd) => cmd.exec().await,
             Cmd::Stop(cmd) => cmd.exec().await,
             Cmd::Task(cmd) => cmd.exec().await,
+            Cmd::Ui(cmd) => cmd.exec().await,
         }
     }
 }

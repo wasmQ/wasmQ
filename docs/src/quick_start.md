@@ -127,6 +127,13 @@ wasmq job ls -a
 
 This will list all jobs and its status.
 
+To browse jobs interactively, open the terminal UI. It connects to the running
+instance and refreshes by itself:
+
+```bash
+wasmq ui
+```
+
 ## Inspect a Job
 
 You can inspect on a Job's result, status and more details by using

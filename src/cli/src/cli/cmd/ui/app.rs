@@ -1,0 +1,316 @@
+use std::cmp::Reverse;
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::widgets::TableState;
+use ulid::Ulid;
+
+use wasmq::proto::job::{Job, JobStatus};
+
+const PAGE: usize = 10;
+
+pub struct Update {
+    pub jobs: Result<Vec<Job>, String>,
+    pub pid: Option<u32>,
+}
+
+pub enum Connection {
+    Connecting,
+    Connected,
+    Disconnected(String),
+}
+
+pub enum View {
+    Jobs,
+    Job { id: Ulid, scroll: u16 },
+}
+
+pub struct App {
+    pub url: &'static str,
+    pub pid: Option<u32>,
+    pub connection: Connection,
+    pub view: View,
+    pub filter: String,
+    pub is_typing_filter: bool,
+    pub show_completed: bool,
+    pub table: TableState,
+    /// Newest first
+    jobs: Vec<Job>,
+    /// Tracked by ID so that the selection stays on its job when the list changes
+    selected: Option<Ulid>,
+    quit: bool,
+}
+
+impl App {
+    pub fn new(url: &'static str) -> Self {
+        Self {
+            url,
+            pid: None,
+            connection: Connection::Connecting,
+            view: View::Jobs,
+            filter: String::new(),
+            is_typing_filter: false,
+            show_completed: false,
+            table: TableState::default(),
+            jobs: Vec::new(),
+            selected: None,
+            quit: false,
+        }
+    }
+
+    pub fn should_quit(&self) -> bool {
+        self.quit
+    }
+
+    pub fn job(&self, id: Ulid) -> Option<&Job> {
+        self.jobs.iter().find(|job| job.id == id)
+    }
+
+    /// Jobs which match the current filters
+    pub fn visible_jobs(&self) -> Vec<&Job> {
+        let filter = self.filter.to_lowercase();
+
+        self.jobs
+            .iter()
+            .filter(|job| self.show_completed || job.status != JobStatus::Completed)
+            .filter(|job| {
+                [
+                    job.id.to_string(),
+                    job.name.clone(),
+                    job.task.to_string(),
+                    job.status.to_string(),
+                ]
+                .iter()
+                .any(|field| field.to_lowercase().contains(&filter))
+            })
+            .collect()
+    }
+
+    pub fn on_update(&mut self, update: Update) {
+        self.pid = update.pid;
+
+        match update.jobs {
+            Ok(mut jobs) => {
+                jobs.sort_by_key(|job| Reverse(job.id));
+                self.jobs = jobs;
+                self.connection = Connection::Connected;
+                self.sync_selection();
+            }
+            // Keeps the last known jobs on screen
+            Err(err) => self.connection = Connection::Disconnected(err),
+        }
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            if key.code == KeyCode::Char('c') {
+                self.quit = true;
+            }
+
+            return;
+        }
+
+        if self.is_typing_filter {
+            self.on_filter_key(key.code);
+        } else if let View::Job { scroll, .. } = &mut self.view {
+            match key.code {
+                KeyCode::Char('q') => self.quit = true,
+                KeyCode::Esc => self.view = View::Jobs,
+                KeyCode::Down | KeyCode::Char('j') => *scroll = scroll.saturating_add(1),
+                KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
+                KeyCode::PageDown => *scroll = scroll.saturating_add(PAGE as u16),
+                KeyCode::PageUp => *scroll = scroll.saturating_sub(PAGE as u16),
+                KeyCode::Home | KeyCode::Char('g') => *scroll = 0,
+                // The page limits it to the last line
+                KeyCode::End | KeyCode::Char('G') => *scroll = u16::MAX,
+                _ => {}
+            }
+        } else {
+            self.on_jobs_key(key.code);
+        }
+    }
+
+    fn on_jobs_key(&mut self, key: KeyCode) {
+        let current = self.table.selected().unwrap_or(0);
+
+        match key {
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Down | KeyCode::Char('j') => self.select(current.saturating_add(1)),
+            KeyCode::Up | KeyCode::Char('k') => self.select(current.saturating_sub(1)),
+            KeyCode::PageDown => self.select(current.saturating_add(PAGE)),
+            KeyCode::PageUp => self.select(current.saturating_sub(PAGE)),
+            KeyCode::Home | KeyCode::Char('g') => self.select(0),
+            KeyCode::End | KeyCode::Char('G') => self.select(usize::MAX),
+            KeyCode::Char('/') => self.is_typing_filter = true,
+            KeyCode::Char('a') => {
+                self.show_completed = !self.show_completed;
+                self.sync_selection();
+            }
+            KeyCode::Esc => {
+                self.filter.clear();
+                self.sync_selection();
+            }
+            KeyCode::Enter => {
+                if let Some(id) = self.selected {
+                    self.view = View::Job { id, scroll: 0 };
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_filter_key(&mut self, key: KeyCode) {
+        match key {
+            KeyCode::Enter => self.is_typing_filter = false,
+            KeyCode::Esc => {
+                self.is_typing_filter = false;
+                self.filter.clear();
+            }
+            KeyCode::Backspace => {
+                self.filter.pop();
+            }
+            KeyCode::Char(c) => self.filter.push(c),
+            _ => {}
+        }
+
+        self.sync_selection();
+    }
+
+    /// Selects the visible job at `index`, or the last one if it's out of range
+    fn select(&mut self, index: usize) {
+        let jobs = self.visible_jobs();
+        let index = index.min(jobs.len().saturating_sub(1));
+        let id = jobs.get(index).map(|job| job.id);
+
+        self.table.select(id.map(|_| index));
+        self.selected = id;
+    }
+
+    /// Follows the selected job to its new position. If it's gone, selects the
+    /// one that took its place.
+    fn sync_selection(&mut self) {
+        let position = self
+            .visible_jobs()
+            .iter()
+            .position(|job| Some(job.id) == self.selected);
+
+        self.select(position.or(self.table.selected()).unwrap_or(0));
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::time::SystemTime;
+
+    use serde_json::json;
+
+    use super::*;
+
+    pub fn job(id: u128, name: &str, status: JobStatus) -> Job {
+        let task = "wasmq/http@0.1.0".parse().unwrap();
+        let mut job = Job::new(name.into(), json!({}), SystemTime::now(), task).unwrap();
+        job.id = Ulid(id);
+        job.status = status;
+        job
+    }
+
+    pub fn app(jobs: Vec<Job>) -> App {
+        let mut app = App::new("http://localhost:6283");
+        app.on_update(Update {
+            jobs: Ok(jobs),
+            pid: Some(42),
+        });
+        app
+    }
+
+    pub fn press(app: &mut App, keys: &[KeyCode]) {
+        for key in keys {
+            app.on_key(KeyEvent::from(*key));
+        }
+    }
+
+    fn names(app: &App) -> Vec<&str> {
+        app.visible_jobs()
+            .iter()
+            .map(|job| job.name.as_str())
+            .collect()
+    }
+
+    fn selected_name(app: &App) -> Option<&str> {
+        Some(app.job(app.selected?)?.name.as_str())
+    }
+
+    #[test]
+    fn hides_completed_jobs_until_toggled() {
+        let mut app = app(vec![
+            job(1, "old", JobStatus::Failed),
+            job(2, "done", JobStatus::Completed),
+            job(3, "new", JobStatus::Scheduled),
+        ]);
+        assert_eq!(names(&app), ["new", "old"]);
+
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert_eq!(names(&app), ["new", "done", "old"]);
+    }
+
+    #[test]
+    fn selection_follows_the_job_across_updates() {
+        let old = job(1, "old", JobStatus::Scheduled);
+        let mut app = app(vec![old.clone(), job(2, "new", JobStatus::Scheduled)]);
+        press(&mut app, &[KeyCode::Char('j')]);
+        assert_eq!(selected_name(&app), Some("old"));
+
+        let newest = job(3, "newest", JobStatus::Scheduled);
+        app.on_update(Update {
+            jobs: Ok(vec![old, newest.clone()]),
+            pid: None,
+        });
+        assert_eq!(selected_name(&app), Some("old"));
+
+        app.on_update(Update {
+            jobs: Ok(vec![newest]),
+            pid: None,
+        });
+        assert_eq!(selected_name(&app), Some("newest"));
+        app.on_update(Update {
+            jobs: Ok(vec![]),
+            pid: None,
+        });
+        assert_eq!(selected_name(&app), None);
+        press(&mut app, &[KeyCode::Char('G'), KeyCode::Enter]);
+        assert!(matches!(app.view, View::Jobs));
+    }
+
+    #[test]
+    fn filter_captures_keys_until_closed() {
+        let mut app = app(vec![
+            job(1, "greet", JobStatus::Scheduled),
+            job(2, "quit", JobStatus::Failed),
+        ]);
+
+        // Not just "q", which matches the task's namespace too
+        press(
+            &mut app,
+            &[KeyCode::Char('/'), KeyCode::Char('Q'), KeyCode::Char('u')],
+        );
+        assert!(!app.should_quit());
+        assert_eq!(names(&app), ["quit"]);
+
+        press(&mut app, &[KeyCode::Enter, KeyCode::Esc]);
+        assert_eq!(names(&app), ["quit", "greet"]);
+
+        press(&mut app, &[KeyCode::Char('q')]);
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn keeps_jobs_when_the_connection_is_lost() {
+        let mut app = app(vec![job(1, "greet", JobStatus::Scheduled)]);
+        app.on_update(Update {
+            jobs: Err("refused".into()),
+            pid: None,
+        });
+
+        assert!(matches!(app.connection, Connection::Disconnected(_)));
+        assert_eq!(names(&app), ["greet"]);
+    }
+}
