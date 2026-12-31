@@ -3,117 +3,226 @@ mod backend;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
+use tokio_stream::wrappers::UnixListenerStream;
+use tonic::transport::Server;
+use tonic::{Request, Response, Status};
+use ulid::Ulid;
 
-use tracing::error;
-use wasmq::proto::job::JobStatus;
-use wasmq_ipc::channel::IpcServer;
-use wasmq_ipc::protocol::{Message, MessagePayload, ProcessType};
-use wasmq_ipc::transport::Transport;
+use wasmq::proto::job::{Job, JobQuery, JobResult};
+use wasmq_ipc::MAX_MESSAGE_SIZE;
+use wasmq_ipc::proto::storage_service_server::{StorageService, StorageServiceServer};
+use wasmq_ipc::proto::{
+    ClaimJobRequest, ClaimJobResponse, CompleteJobRequest, CompleteJobResponse, PingRequest,
+    PingResponse, QueryJobsRequest, QueryJobsResponse, ReleaseJobRequest, ReleaseJobResponse,
+    StoreJobRequest, StoreJobResponse,
+};
 
 use crate::backend::Backend;
 use crate::backend::sqlite::SqliteBackend;
 
-const IPC_SENDER_STORAGE: ProcessType = ProcessType::Storage;
-
 pub struct Storage {
-    ipc: Arc<IpcServer>,
     backend: Arc<dyn Backend>,
 }
 
 impl Storage {
-    pub async fn new(transport: Box<dyn Transport>, home: PathBuf) -> Result<Self> {
-        let ipc = Arc::new(IpcServer::new(IPC_SENDER_STORAGE, transport));
+    pub async fn new(home: PathBuf) -> Result<Self> {
         let home = home.join("storage.sqlite");
         let backend = Arc::new(SqliteBackend::new(home.to_str().unwrap()).await?);
 
-        Ok(Self { ipc, backend })
+        Ok(Self { backend })
     }
 
-    pub async fn run(&mut self) -> Result<()> {
-        tokio::select! {
-            Err(err) = self.message_consumer() => {
-                bail!("Storage message consumer failed. {:#?}", err);
-            }
-        }
-    }
+    /// Serves [`StorageService`] on `incoming`
+    pub async fn run(self, incoming: UnixListenerStream) -> Result<()> {
+        let service = StorageServiceServer::new(self).max_decoding_message_size(MAX_MESSAGE_SIZE);
 
-    async fn message_consumer(&mut self) -> Result<()> {
-        let ipc_clone = Arc::clone(&self.ipc);
-
-        tokio::spawn(async move {
-            let _ = ipc_clone.listen().await;
-        });
-
-        let rx = self.ipc.receiver().await;
-        let mut rx = rx.lock().await;
-
-        while let Some(msg) = rx.recv().await {
-            if let Some(response) = self.handle_message(msg.clone()).await {
-                let response_msg = Message::new(IPC_SENDER_STORAGE, msg.from, response)
-                    .reply_to(msg.id)
-                    .to_owned();
-
-                if let Err(err) = self.ipc.send(response_msg).await {
-                    eprintln!(
-                        "Error while sending message from Storage to IPC. {:#?}",
-                        err
-                    );
-                }
-            }
-        }
+        Server::builder()
+            .add_service(service)
+            .serve_with_incoming(incoming)
+            .await?;
 
         Ok(())
     }
+}
 
-    async fn handle_message(&mut self, msg: Message) -> Option<MessagePayload> {
-        match msg.payload {
-            MessagePayload::JobCompleted(id, result) => {
-                match self.backend.update_job_completed(id, result).await {
-                    Ok(_job) => Some(MessagePayload::JobUpdated(Ok(()))),
-                    Err(err) => Some(MessagePayload::JobUpdated(Err(format!(
-                        "Failed to update completion status for job {id}: {err}"
-                    )))),
-                }
-            }
-            MessagePayload::StoreJob(job) => match self.backend.create_job(job.clone()).await {
-                Ok(job) => Some(MessagePayload::JobStored(Ok(job))),
-                Err(err) => Some(MessagePayload::JobStored(Err(format!(
-                    "Failed to store job {}: {err}",
-                    job.id
-                )))),
-            },
-            MessagePayload::QueryJobs(query) => match self.backend.retrieve_jobs(query).await {
-                Ok(jobs) => Some(MessagePayload::JobsResult(jobs)),
-                Err(_err) => Some(MessagePayload::JobsResult(vec![])),
-            },
-            MessagePayload::ClaimJob {
-                executor_id,
-                job_id,
-                claimed_by,
-            } => match self.backend.claim_job(job_id, claimed_by.clone()).await {
-                Ok(job) => Some(MessagePayload::JobsResult(vec![job])),
-                Err(err) => {
-                    error!(job_id=?job_id, executor_id=?executor_id, claimed_by=?claimed_by, err=?err, "Failed to claim job for executor");
-                    Some(MessagePayload::JobsResult(vec![]))
-                }
-            },
-            // Only releasing a claim is supported, other transitions have their own messages
-            MessagePayload::UpdateJobStatus(id, status) => {
-                let result = match status {
-                    JobStatus::Scheduled => self
-                        .backend
-                        .release_job(id)
-                        .await
-                        .map_err(|err| format!("Failed to release job {id}: {err}")),
-                    status => Err(format!("Cannot set status of job {id} to {status}")),
-                };
+#[tonic::async_trait]
+impl StorageService for Storage {
+    async fn ping(&self, _: Request<PingRequest>) -> Result<Response<PingResponse>, Status> {
+        Ok(Response::new(PingResponse {}))
+    }
 
-                Some(MessagePayload::JobUpdated(result))
-            }
-            MessagePayload::Ping => Some(MessagePayload::Pong),
-            MessagePayload::Shutdown => Some(MessagePayload::ShutdownAck),
-            _ => None,
-        }
+    async fn store_job(
+        &self,
+        request: Request<StoreJobRequest>,
+    ) -> Result<Response<StoreJobResponse>, Status> {
+        let job: Job = required(request.into_inner().job, "job")?;
+        let id = job.id;
+        let job = self
+            .backend
+            .create_job(job)
+            .await
+            .map_err(|err| Status::internal(format!("Failed to store job {id}: {err}")))?;
+
+        Ok(Response::new(StoreJobResponse {
+            job: Some(job.into()),
+        }))
+    }
+
+    async fn query_jobs(
+        &self,
+        request: Request<QueryJobsRequest>,
+    ) -> Result<Response<QueryJobsResponse>, Status> {
+        let query = JobQuery::try_from(request.into_inner()).map_err(invalid_argument)?;
+        let jobs = self
+            .backend
+            .retrieve_jobs(query)
+            .await
+            .map_err(|err| Status::internal(format!("Failed to query jobs: {err}")))?;
+
+        Ok(Response::new(QueryJobsResponse {
+            jobs: jobs.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn claim_job(
+        &self,
+        request: Request<ClaimJobRequest>,
+    ) -> Result<Response<ClaimJobResponse>, Status> {
+        let request = request.into_inner();
+        let id = parse_id(&request.job_id)?;
+        let job = self
+            .backend
+            .claim_job(id, request.claimed_by)
+            .await
+            .map_err(|err| Status::internal(format!("Failed to claim job {id}: {err}")))?;
+
+        Ok(Response::new(ClaimJobResponse {
+            job: job.map(Into::into),
+        }))
+    }
+
+    async fn release_job(
+        &self,
+        request: Request<ReleaseJobRequest>,
+    ) -> Result<Response<ReleaseJobResponse>, Status> {
+        let id = parse_id(&request.into_inner().job_id)?;
+
+        self.backend
+            .release_job(id)
+            .await
+            .map_err(|err| Status::internal(format!("Failed to release job {id}: {err}")))?;
+
+        Ok(Response::new(ReleaseJobResponse {}))
+    }
+
+    async fn complete_job(
+        &self,
+        request: Request<CompleteJobRequest>,
+    ) -> Result<Response<CompleteJobResponse>, Status> {
+        let request = request.into_inner();
+        let id = parse_id(&request.job_id)?;
+        let result: JobResult = required(request.result, "result")?;
+
+        self.backend
+            .update_job_completed(id, result)
+            .await
+            .map_err(|err| {
+                Status::internal(format!(
+                    "Failed to update completion status for job {id}: {err}"
+                ))
+            })?;
+
+        Ok(Response::new(CompleteJobResponse {}))
+    }
+}
+
+fn invalid_argument(err: anyhow::Error) -> Status {
+    Status::invalid_argument(format!("{err:#}"))
+}
+
+fn parse_id(id: &str) -> Result<Ulid, Status> {
+    id.parse()
+        .map_err(|err| Status::invalid_argument(format!("Invalid job id: {err}")))
+}
+
+fn required<T, U>(value: Option<T>, field: &str) -> Result<U, Status>
+where
+    U: TryFrom<T, Error = anyhow::Error>,
+{
+    value
+        .ok_or_else(|| Status::invalid_argument(format!("Missing {field}")))?
+        .try_into()
+        .map_err(invalid_argument)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+    use tokio::time::timeout;
+
+    use wasmq::proto::job::JobStatus;
+    use wasmq_ipc::client::StorageClient;
+    use wasmq_ipc::transport::{self, listen};
+
+    use super::*;
+
+    async fn serve() -> (StorageClient, TempDir) {
+        let dir = TempDir::new().unwrap();
+        let storage = Storage::new(dir.path().into()).await.unwrap();
+        let incoming = listen(dir.path(), transport::Server::Storage).unwrap();
+        tokio::spawn(storage.run(incoming));
+
+        (StorageClient::new(dir.path()).unwrap(), dir)
+    }
+
+    fn make_job(args: Value) -> Job {
+        let task = "test/my-task@0.1.0".parse().unwrap();
+        Job::new("test-job".into(), args, SystemTime::now(), task).unwrap()
+    }
+
+    #[tokio::test]
+    async fn job_lifecycle() {
+        let (client, _dir) = serve().await;
+        let id = client.store_job(make_job(json!({}))).await.unwrap().id;
+
+        let claimed = client.claim_job(id, "a".into()).await.unwrap().unwrap();
+        assert_eq!(claimed.status, JobStatus::Claimed);
+        assert!(client.claim_job(id, "b".into()).await.unwrap().is_none());
+
+        client.release_job(id).await.unwrap();
+        assert!(client.claim_job(id, "b".into()).await.unwrap().is_some());
+
+        let result = JobResult::Success(json!(42));
+        client.complete_job(id, result.clone()).await.unwrap();
+        assert!(client.complete_job(id, result.clone()).await.is_err());
+
+        let jobs = client
+            .query_jobs(JobQuery {
+                status: Some(JobStatus::Completed),
+                min_time: None,
+                max_time: None,
+                limit: None,
+                retryable: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].id, id);
+        assert_eq!(jobs[0].result, Some(result));
+    }
+
+    #[tokio::test]
+    async fn oversized_job_fails_fast() {
+        let (client, _dir) = serve().await;
+        let job = make_job(json!("x".repeat(MAX_MESSAGE_SIZE)));
+
+        let result = timeout(Duration::from_secs(10), client.store_job(job)).await;
+
+        assert!(result.expect("must not hang").is_err());
+        client.ping().await.expect("Storage must keep working");
     }
 }

@@ -1,20 +1,14 @@
+use std::path::Path;
+
 use anyhow::Result;
 
-use wasmq_ipc::transport::Transport;
+use wasmq_ipc::client::StorageClient;
+use wasmq_ipc::transport::{Server, listen};
 use wasmq_scheduler::Scheduler;
 
-pub struct SchedulerProcess {
-    scheduler: Scheduler,
-}
+pub async fn run(socket_dir: &Path) -> Result<()> {
+    let scheduler = Scheduler::new(StorageClient::new(socket_dir)?);
+    let incoming = listen(socket_dir, Server::Scheduler)?;
 
-impl SchedulerProcess {
-    pub async fn new(transport: Box<dyn Transport>, executor_count: usize) -> Result<Self> {
-        let scheduler = Scheduler::new(transport, executor_count).await?;
-
-        Ok(Self { scheduler })
-    }
-
-    pub async fn run(&mut self) -> Result<()> {
-        self.scheduler.run().await
-    }
+    scheduler.run(incoming).await
 }

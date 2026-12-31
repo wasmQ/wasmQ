@@ -1,19 +1,27 @@
+mod executors;
+
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use tokio::sync::Mutex;
+use tokio::sync::mpsc::OwnedPermit;
 use tokio::time::{interval, sleep};
+use tokio_stream::wrappers::{ReceiverStream, UnixListenerStream};
+use tonic::transport::Server;
+use tonic::{Request, Response, Status};
 use tracing::{debug, error, warn};
-use ulid::Ulid;
 
 use wasmq::proto::job::{Job, JobQuery, JobStatus};
-use wasmq_ipc::channel::IpcServer;
-use wasmq_ipc::protocol::{Message, MessagePayload, ProcessType};
-use wasmq_ipc::transport::Transport;
+use wasmq_ipc::client::StorageClient;
+use wasmq_ipc::proto::scheduler_service_server::{SchedulerService, SchedulerServiceServer};
+use wasmq_ipc::proto::{
+    ListExecutorsRequest, ListExecutorsResponse, SubscribeRequest, SubscribeResponse,
+};
 
-const IPC_SENDER_SCHEDULER: ProcessType = ProcessType::Scheduler;
+use crate::executors::{Assignment, Executors};
+
 const CHECK_INTERVAL: Duration = Duration::from_secs(10);
 const LOOKAHEAD_WINDOW: Duration = Duration::from_mins(5);
 const PERIODIC_RELOAD: Duration = Duration::from_secs(30);
@@ -21,39 +29,34 @@ const SLEEP_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_JOBS_PER_BATCH: usize = 10;
 
 pub struct Scheduler {
-    ipc: Arc<IpcServer>,
-    executor_count: usize,
-    current_executor: Mutex<usize>,
-    queue: Arc<Mutex<BinaryHeap<Job>>>,
+    storage: StorageClient,
+    executors: Arc<Executors>,
+    queue: Mutex<BinaryHeap<Job>>,
 }
 
 impl Scheduler {
-    pub async fn new(transport: Box<dyn Transport>, executor_count: usize) -> Result<Self> {
-        let ipc = Arc::new(IpcServer::new(IPC_SENDER_SCHEDULER, transport));
-        let queue = Arc::new(Mutex::new(BinaryHeap::new()));
-
-        Ok(Self {
-            ipc,
-            executor_count,
-            current_executor: Mutex::new(0),
-            queue,
-        })
+    pub fn new(storage: StorageClient) -> Self {
+        Self {
+            storage,
+            executors: Arc::new(Executors::default()),
+            queue: Mutex::new(BinaryHeap::new()),
+        }
     }
 
-    pub async fn run(&mut self) -> Result<()> {
-        tokio::select! {
-            Err(err) = self.scheduler() => {
-                error!(?err, "Scheduler clock failed.");
-            }
-            Err(err) = self.message_consumer() => {
-                error!(?err, "Scheduler message consumer failed.");
-            }
-            Err(err) = self.periodic_reload() => {
-                error!(?err, "Periodic reload failed.");
-            }
-        }
+    /// Serves [`SchedulerService`] on `incoming` and dispatches jobs as they are due
+    pub async fn run(&self, incoming: UnixListenerStream) -> Result<()> {
+        let service = SchedulerServiceServer::new(Service {
+            executors: Arc::clone(&self.executors),
+        });
+        let server = Server::builder()
+            .add_service(service)
+            .serve_with_incoming(incoming);
 
-        Ok(())
+        tokio::select! {
+            result = server => result.context("Scheduler server failed"),
+            result = self.scheduler() => result.context("Scheduler clock failed"),
+            result = self.periodic_reload() => result.context("Periodic reload failed"),
+        }
     }
 
     async fn scheduler(&self) -> Result<()> {
@@ -75,10 +78,17 @@ impl Scheduler {
             let time_until_job = match job.scheduled_at.duration_since(now) {
                 Ok(duration) => duration,
                 Err(_) => {
+                    // Leave the job in the queue until an executor can take it
+                    let Some((executor_id, slot)) = self.executors.reserve() else {
+                        drop(queue);
+                        sleep(SLEEP_INTERVAL).await;
+                        continue;
+                    };
+
                     if let Some(job) = queue.pop() {
                         drop(queue);
                         debug!("Executing overdue job: {:?}", job.id);
-                        if let Err(err) = self.dispatch_job(job).await {
+                        if let Err(err) = self.dispatch_job(job, executor_id, slot).await {
                             warn!(?err, "Failed to dispatch job");
                         }
                     }
@@ -115,30 +125,24 @@ impl Scheduler {
     async fn load_scheduled_jobs(&self) -> Result<()> {
         let now = SystemTime::now();
         let future = now + LOOKAHEAD_WINDOW;
-        let request = Message::new(
-            IPC_SENDER_SCHEDULER,
-            ProcessType::Storage,
-            MessagePayload::QueryJobs(JobQuery {
-                status: Some(JobStatus::Scheduled),
-                max_time: Some(future),
-                min_time: None,
-                limit: Some(MAX_JOBS_PER_BATCH),
-                retryable: false,
-            }),
-        );
+        let query = JobQuery {
+            status: Some(JobStatus::Scheduled),
+            max_time: Some(future),
+            min_time: None,
+            limit: Some(MAX_JOBS_PER_BATCH),
+            retryable: false,
+        };
 
-        match self.ipc.request(request).await {
-            Ok(response) => {
-                if let MessagePayload::JobsResult(jobs) = response.payload {
-                    let mut queue = self.queue.lock().await;
+        match self.storage.query_jobs(query).await {
+            Ok(jobs) => {
+                let mut queue = self.queue.lock().await;
 
-                    for job in jobs {
-                        if queue.iter().any(|j| j.id == job.id) {
-                            continue;
-                        }
-
-                        queue.push(job);
+                for job in jobs {
+                    if queue.iter().any(|j| j.id == job.id) {
+                        continue;
                     }
+
+                    queue.push(job);
                 }
             }
             Err(err) => {
@@ -151,30 +155,24 @@ impl Scheduler {
 
     /// Fetches failed jobs with attempts left from Storage and loads them into the queue
     async fn load_failed_jobs(&self) -> Result<()> {
-        let request = Message::new(
-            IPC_SENDER_SCHEDULER,
-            ProcessType::Storage,
-            MessagePayload::QueryJobs(JobQuery {
-                status: Some(JobStatus::Failed),
-                max_time: None,
-                min_time: None,
-                limit: Some(MAX_JOBS_PER_BATCH),
-                retryable: true,
-            }),
-        );
+        let query = JobQuery {
+            status: Some(JobStatus::Failed),
+            max_time: None,
+            min_time: None,
+            limit: Some(MAX_JOBS_PER_BATCH),
+            retryable: true,
+        };
 
-        match self.ipc.request(request).await {
-            Ok(response) => {
-                if let MessagePayload::JobsResult(jobs) = response.payload {
-                    let mut queue = self.queue.lock().await;
+        match self.storage.query_jobs(query).await {
+            Ok(jobs) => {
+                let mut queue = self.queue.lock().await;
 
-                    for job in jobs {
-                        if queue.iter().any(|j| j.id == job.id) {
-                            continue;
-                        }
-
-                        queue.push(job);
+                for job in jobs {
+                    if queue.iter().any(|j| j.id == job.id) {
+                        continue;
                     }
+
+                    queue.push(job);
                 }
             }
             Err(err) => {
@@ -185,235 +183,193 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Dispatch Jobs by performing Round-Robin distribution on available
-    /// executor processes and sending a [`Message`] to the next executor.
+    /// Claims a job and sends it to the executor which `slot` belongs to.
     ///
     /// The job is only sent once Storage confirms the claim. A refused claim
     /// means the job is already taken, finished or out of attempts, so it is
     /// skipped.
-    async fn dispatch_job(&self, job: Job) -> Result<()> {
-        let mut current_executor = self.current_executor.lock().await;
-        let executor_id = *current_executor;
-        *current_executor = (*current_executor + 1) % self.executor_count;
-        drop(current_executor);
+    async fn dispatch_job(
+        &self,
+        job: Job,
+        executor_id: u32,
+        slot: OwnedPermit<Assignment>,
+    ) -> Result<()> {
         let job_id = job.id;
         let claimed_by = format!("scheduler-executor-{}", executor_id);
 
-        let response = self
-            .ipc
-            .request(Message::new(
-                IPC_SENDER_SCHEDULER,
-                ProcessType::Storage,
-                MessagePayload::ClaimJob {
-                    executor_id,
-                    job_id,
-                    claimed_by,
-                },
-            ))
-            .await
-            .with_context(|| format!("Failed to claim job {job_id}"))?;
-
-        let MessagePayload::JobsResult(claimed) = response.payload else {
-            bail!("Unexpected response from Storage when claiming job {job_id}");
-        };
-
-        let Some(job) = claimed.into_iter().next() else {
+        let Some(job) = self.storage.claim_job(job_id, claimed_by).await? else {
             debug!(%job_id, "Claim refused, skipping job");
             return Ok(());
         };
 
-        let msg = Message::new(
-            IPC_SENDER_SCHEDULER,
-            ProcessType::Executor(executor_id),
-            MessagePayload::ExecuteJob(job),
-        );
+        let subscription = slot.send(Ok(SubscribeResponse {
+            job: Some(job.into()),
+        }));
 
-        if let Err(err) = self.ipc.send(msg).await {
-            // If dispatch fails, revert job status to `Scheduled`
-            self.release_job(job_id).await.with_context(|| {
-                format!("Failed to release job {job_id} after dispatch error: {err}")
-            })?;
-            bail!("Failed to send message to dispatch job via IPC. {:?}", err);
+        if subscription.is_closed() {
+            // The executor left while the job was being claimed
+            self.storage.release_job(job_id).await?;
+            bail!("Executor {executor_id} disconnected before receiving job {job_id}");
         }
 
         Ok(())
     }
+}
 
-    /// Gives up the claim on a job so it can be scheduled again
-    async fn release_job(&self, job_id: Ulid) -> Result<()> {
-        let response = self
-            .ipc
-            .request(Message::new(
-                IPC_SENDER_SCHEDULER,
-                ProcessType::Storage,
-                MessagePayload::UpdateJobStatus(job_id, JobStatus::Scheduled),
-            ))
-            .await?;
+struct Service {
+    executors: Arc<Executors>,
+}
 
-        match response.payload {
-            MessagePayload::JobUpdated(result) => result.map_err(|err| anyhow!(err)),
-            _ => bail!("Unexpected response from Storage"),
-        }
+#[tonic::async_trait]
+impl SchedulerService for Service {
+    type SubscribeStream = ReceiverStream<Assignment>;
+
+    async fn subscribe(
+        &self,
+        request: Request<SubscribeRequest>,
+    ) -> Result<Response<Self::SubscribeStream>, Status> {
+        let id = request.into_inner().executor_id;
+        let jobs = self.executors.subscribe(id).ok_or_else(|| {
+            Status::already_exists(format!("Executor {id} is already subscribed"))
+        })?;
+
+        debug!(%id, "Executor subscribed");
+
+        Ok(Response::new(ReceiverStream::new(jobs)))
     }
 
-    async fn message_consumer(&self) -> Result<()> {
-        let ipc_clone = Arc::clone(&self.ipc);
-
-        tokio::spawn(async move {
-            let _ = ipc_clone.listen().await;
-        });
-
-        let rx = self.ipc.receiver().await;
-        let mut rx = rx.lock().await;
-
-        while let Some(msg) = rx.recv().await {
-            if let Some(response) = self.handle_message(msg.clone()).await {
-                let response_msg = Message::new(ProcessType::Storage, msg.from, response)
-                    .reply_to(msg.id)
-                    .to_owned();
-
-                if let Err(err) = self.ipc.send(response_msg).await {
-                    eprintln!(
-                        "Error while sending message from Scheduler to IPC. {:#?}",
-                        err
-                    );
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    async fn handle_message(&self, msg: Message) -> Option<MessagePayload> {
-        match msg.payload {
-            MessagePayload::Ping => Some(MessagePayload::Pong),
-            MessagePayload::Shutdown => Some(MessagePayload::ShutdownAck),
-            _ => None,
-        }
+    async fn list_executors(
+        &self,
+        _: Request<ListExecutorsRequest>,
+    ) -> Result<Response<ListExecutorsResponse>, Status> {
+        Ok(Response::new(ListExecutorsResponse {
+            executor_ids: self.executors.ids(),
+        }))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex as StdMutex;
+    use std::path::Path;
 
-    use async_trait::async_trait;
     use serde_json::json;
+    use tempfile::TempDir;
+    use tokio::time::timeout;
+
+    use wasmq_ipc::client::SchedulerClient;
+    use wasmq_ipc::transport::{self, listen};
+    use wasmq_storage::Storage;
 
     use super::*;
 
-    /// Records outgoing messages and plays the role of Storage and Executor
-    struct FakeTransport {
-        sent: Arc<StdMutex<Vec<MessagePayload>>>,
-        /// Response to `ClaimJob`, `None` simulates Storage being unreachable
-        claim: Option<Vec<Job>>,
-        executor_up: bool,
+    async fn serve_storage(dir: &Path) -> StorageClient {
+        let storage = Storage::new(dir.into()).await.unwrap();
+        let incoming = listen(dir, transport::Server::Storage).unwrap();
+        tokio::spawn(storage.run(incoming));
+
+        StorageClient::new(dir).unwrap()
     }
 
-    #[async_trait]
-    impl Transport for FakeTransport {
-        async fn send(&self, msg: Message) -> Result<()> {
-            self.sent.lock().unwrap().push(msg.payload);
-
-            if !self.executor_up {
-                bail!("executor is down");
-            }
-
-            Ok(())
-        }
-
-        async fn recv(&self) -> Result<Message> {
-            std::future::pending().await
-        }
-
-        async fn request(&self, msg: Message) -> Result<Message> {
-            self.sent.lock().unwrap().push(msg.payload.clone());
-
-            let payload = match msg.payload {
-                MessagePayload::ClaimJob { .. } => {
-                    MessagePayload::JobsResult(self.claim.clone().context("storage is down")?)
-                }
-                MessagePayload::UpdateJobStatus(..) => MessagePayload::JobUpdated(Ok(())),
-                other => panic!("unexpected request: {other:?}"),
-            };
-
-            Ok(Message::new(msg.to, msg.from, payload))
-        }
-
-        async fn close(&self) -> Result<()> {
-            Ok(())
-        }
+    async fn store_job(storage: &StorageClient) -> Job {
+        let task = "test/my-task@0.1.0".parse().unwrap();
+        let job = Job::new("test-job".into(), json!({}), SystemTime::now(), task).unwrap();
+        storage.store_job(job).await.unwrap()
     }
 
-    fn make_job() -> Job {
-        let task = "test/my-task@0.1.0".parse().expect("task identifier");
-        Job::new("test-job".into(), json!({}), SystemTime::now(), task).expect("job")
-    }
-
-    async fn dispatch(
-        job: Job,
-        claim: Option<Vec<Job>>,
-        executor_up: bool,
-    ) -> (Result<()>, Vec<MessagePayload>) {
-        let sent = Arc::new(StdMutex::new(Vec::new()));
-        let transport = FakeTransport {
-            sent: Arc::clone(&sent),
-            claim,
-            executor_up,
+    async fn status(storage: &StorageClient, job: &Job) -> JobStatus {
+        let query = JobQuery {
+            status: None,
+            min_time: None,
+            max_time: None,
+            limit: None,
+            retryable: false,
         };
-        let scheduler = Scheduler::new(Box::new(transport), 1).await.unwrap();
-        let result = scheduler.dispatch_job(job).await;
-        let sent = sent.lock().unwrap().clone();
-
-        (result, sent)
+        let jobs = storage.query_jobs(query).await.unwrap();
+        let job = jobs.into_iter().find(|j| j.id == job.id).unwrap();
+        job.status
     }
 
     #[tokio::test]
-    async fn executes_the_claimed_job() {
-        let job = make_job();
-        let mut claimed = job.clone();
-        claimed.status = JobStatus::Claimed;
+    async fn streams_claimed_jobs_to_subscribers() {
+        let dir = TempDir::new().unwrap();
+        let storage = serve_storage(dir.path()).await;
+        let job = store_job(&storage).await;
+        let scheduler = Scheduler::new(storage.clone());
+        let incoming = listen(dir.path(), transport::Server::Scheduler).unwrap();
+        tokio::spawn(async move { scheduler.run(incoming).await });
 
-        let (result, sent) = dispatch(job, Some(vec![claimed.clone()]), true).await;
+        let client = SchedulerClient::new(dir.path()).unwrap();
+        assert!(client.list_executors().await.unwrap().is_empty());
 
-        assert!(result.is_ok());
-        assert!(matches!(
-            sent.as_slice(),
-            [MessagePayload::ClaimJob { .. }, MessagePayload::ExecuteJob(job)] if *job == claimed
-        ));
+        // The job is due but must wait, unclaimed, for an executor
+        sleep(Duration::from_millis(200)).await;
+        assert_eq!(status(&storage, &job).await, JobStatus::Scheduled);
+
+        let mut jobs = client.subscribe(7).await.unwrap();
+        assert_eq!(client.list_executors().await.unwrap(), [7]);
+        assert!(client.subscribe(7).await.is_err(), "id is in use");
+
+        let received = timeout(Duration::from_secs(10), jobs.next())
+            .await
+            .expect("job should arrive")
+            .unwrap()
+            .unwrap();
+        assert_eq!(received.id, job.id);
+        assert_eq!(received.status, JobStatus::Claimed);
+
+        drop(jobs);
+        timeout(Duration::from_secs(10), async {
+            while !client.list_executors().await.unwrap().is_empty() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("executor should be unregistered");
     }
 
     #[tokio::test]
-    async fn does_not_execute_when_claim_is_refused() {
-        let (result, sent) = dispatch(make_job(), Some(vec![]), true).await;
+    async fn does_not_send_when_claim_is_refused() {
+        let dir = TempDir::new().unwrap();
+        let storage = serve_storage(dir.path()).await;
+        let job = store_job(&storage).await;
+        storage.claim_job(job.id, "other".into()).await.unwrap();
 
-        assert!(result.is_ok());
-        assert!(matches!(sent.as_slice(), [MessagePayload::ClaimJob { .. }]));
+        let scheduler = Scheduler::new(storage);
+        let mut jobs = scheduler.executors.subscribe(0).unwrap();
+        let (id, slot) = scheduler.executors.reserve().unwrap();
+
+        scheduler.dispatch_job(job, id, slot).await.unwrap();
+        assert!(jobs.try_recv().is_err());
     }
 
     #[tokio::test]
-    async fn does_not_execute_when_claim_fails() {
-        let (result, sent) = dispatch(make_job(), None, true).await;
+    async fn does_not_send_when_claim_fails() {
+        let dir = TempDir::new().unwrap();
+        let storage = serve_storage(dir.path()).await;
+        let job = store_job(&storage).await;
 
-        assert!(result.is_err());
-        assert!(matches!(sent.as_slice(), [MessagePayload::ClaimJob { .. }]));
+        // Nothing listens here
+        let offline = StorageClient::new(&dir.path().join("offline")).unwrap();
+        let scheduler = Scheduler::new(offline);
+        let mut jobs = scheduler.executors.subscribe(0).unwrap();
+        let (id, slot) = scheduler.executors.reserve().unwrap();
+
+        assert!(scheduler.dispatch_job(job, id, slot).await.is_err());
+        assert!(jobs.try_recv().is_err());
     }
 
     #[tokio::test]
-    async fn releases_the_claim_when_executor_is_unreachable() {
-        let job = make_job();
-        let id = job.id;
+    async fn releases_the_claim_when_executor_disconnects() {
+        let dir = TempDir::new().unwrap();
+        let storage = serve_storage(dir.path()).await;
+        let job = store_job(&storage).await;
 
-        let (result, sent) = dispatch(job.clone(), Some(vec![job]), false).await;
+        let scheduler = Scheduler::new(storage.clone());
+        let jobs = scheduler.executors.subscribe(0).unwrap();
+        let (id, slot) = scheduler.executors.reserve().unwrap();
+        drop(jobs);
 
-        assert!(result.is_err());
-        assert!(matches!(
-            sent.as_slice(),
-            [
-                MessagePayload::ClaimJob { .. },
-                MessagePayload::ExecuteJob(_),
-                MessagePayload::UpdateJobStatus(released, JobStatus::Scheduled),
-            ] if *released == id
-        ));
+        assert!(scheduler.dispatch_job(job.clone(), id, slot).await.is_err());
+        assert_eq!(status(&storage, &job).await, JobStatus::Scheduled);
     }
 }

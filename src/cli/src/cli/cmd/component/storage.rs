@@ -6,9 +6,9 @@ use clap::Parser;
 use tracing::debug;
 
 use wasmq_config::Config;
-use wasmq_ipc::protocol::ProcessType;
 
-use crate::{process::storage::StorageProcess, transport::make_transport};
+use crate::process::storage;
+use crate::transport::socket_dir;
 
 #[derive(Debug, Parser)]
 pub struct StorageSpawnOpt {
@@ -21,12 +21,8 @@ impl StorageSpawnOpt {
         let config = Config::from_file(&self.config)?;
         let mut home = home_dir().context("Failed to get home directory")?;
         home.push(".wasmq");
-        let transport = make_transport(config.clone(), ProcessType::Storage).await?;
-        let mut storage = StorageProcess::new(transport, home).await?;
 
         debug!("Starting storage process…");
-        storage.run().await?;
-
-        Ok(())
+        storage::run(socket_dir(&config), home).await
     }
 }

@@ -239,7 +239,7 @@ impl super::Backend for SqliteBackend {
         Ok(())
     }
 
-    async fn claim_job(&self, job_id: Ulid, claimed_by: String) -> Result<Job> {
+    async fn claim_job(&self, job_id: Ulid, claimed_by: String) -> Result<Option<Job>> {
         sqlx::query_as::<_, JobRecord>(
             r#"
             UPDATE jobs
@@ -256,9 +256,10 @@ impl super::Backend for SqliteBackend {
         )
         .bind(claimed_by)
         .bind(job_id.to_string())
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await?
-        .try_into()
+        .map(Job::try_from)
+        .transpose()
     }
 
     async fn release_job(&self, job_id: Ulid) -> Result<()> {
@@ -344,17 +345,17 @@ mod tests {
         let h1 = tokio::spawn(async move { b1.claim_job(job_id, "worker-1".to_string()).await });
         let h2 = tokio::spawn(async move { b2.claim_job(job_id, "worker-2".to_string()).await });
 
-        let r1 = h1.await.expect("join h1");
-        let r2 = h2.await.expect("join h2");
+        let r1 = h1.await.expect("join h1").expect("claim h1");
+        let r2 = h2.await.expect("join h2").expect("claim h2");
 
-        // Exactly one claim must succeed; the other must fail (no rows matched).
-        let successes = [&r1, &r2].iter().filter(|r| r.is_ok()).count();
+        // Exactly one claim must succeed; the other must be refused (no rows matched).
+        let successes = [&r1, &r2].iter().filter(|r| r.is_some()).count();
         assert_eq!(
             successes, 1,
             "exactly one worker should claim the job, got r1={r1:?} r2={r2:?}"
         );
 
-        let winner = if r1.is_ok() { r1.unwrap() } else { r2.unwrap() };
+        let winner = r1.or(r2).unwrap();
         assert_eq!(
             winner.status,
             JobStatus::Claimed,
@@ -377,7 +378,8 @@ mod tests {
         let claimed = backend
             .claim_job(job_id, "worker-A".to_string())
             .await
-            .expect("first claim");
+            .expect("first claim")
+            .expect("job is claimable");
 
         assert_eq!(claimed.status, JobStatus::Claimed);
         assert_eq!(claimed.attempts, 0);
@@ -397,7 +399,8 @@ mod tests {
         let claimed = backend
             .claim_job(stored.id, worker_id.clone())
             .await
-            .expect("claim_job");
+            .expect("claim_job")
+            .expect("job is claimable");
 
         assert_eq!(claimed.claimed_by.as_deref(), Some(worker_id.as_str()));
         assert!(claimed.claimed_at.is_some());
@@ -413,7 +416,11 @@ mod tests {
         backend.claim_job(id, "a".into()).await.expect("claim");
         backend.release_job(id).await.expect("release");
 
-        let job = backend.claim_job(id, "b".into()).await.expect("reclaim");
+        let job = backend
+            .claim_job(id, "b".into())
+            .await
+            .expect("reclaim")
+            .expect("job is claimable");
         assert_eq!(job.claimed_by.as_deref(), Some("b"));
         assert_eq!(job.attempts, 0);
     }
@@ -441,7 +448,8 @@ mod tests {
         let late = JobResult::Failure("late".into());
         assert!(backend.update_job_completed(id, late).await.is_err());
         assert!(backend.release_job(id).await.is_err());
-        assert!(backend.claim_job(id, "b".into()).await.is_err());
+        let claim = backend.claim_job(id, "b".into()).await.expect("claim");
+        assert!(claim.is_none());
     }
 
     #[tokio::test]

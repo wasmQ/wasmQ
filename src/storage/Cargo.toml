@@ -18,7 +18,8 @@ chrono = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 tokio = { workspace = true }
-tracing = { workspace = true }
+tokio-stream = { workspace = true }
+tonic = { workspace = true }
 ulid = { workspace = true }
 
 wasmq = { workspace = true }

@@ -16,7 +16,6 @@ pub enum RunCmd {}
 
 impl RunCmd {
     pub async fn run() -> Result<()> {
-        // FIXME: Transport should not know about `ProcessType` it should be only handled by IPC
         let mut hub = Hub::new(Config::default()).await?;
         let child_processes = hub.spawn_processes().await?;
         let hub = Arc::new(hub);

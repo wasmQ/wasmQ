@@ -13,14 +13,17 @@ path = "src/lib.rs"
 
 [dependencies]
 anyhow = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
+tokio-stream = { workspace = true }
+tonic = { workspace = true }
 tracing = { workspace = true }
-ulid = { workspace = true }
 
 wasmq = { workspace = true }
 wasmq-ipc = { workspace = true }
 
 [dev-dependencies]
-async-trait = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros"] }
+
+wasmq-storage = { workspace = true }
