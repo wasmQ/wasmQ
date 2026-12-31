@@ -1,4 +1,4 @@
 [toolchain]
-channel = "nightly-2025-12-19"
-targets = ["wasm32-wasip2"]
+channel = "stable"
+targets = ["wasm32-wasip3"]
 profile = "minimal"

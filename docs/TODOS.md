@@ -227,7 +227,7 @@ Smaller items, same file:
 
 ### [ ] 3.10 Example tasks
 - [ ] `task/fibonacci`'s handler is named `sum` — rename for clarity.
-- [ ] `task/http` calls `wstd::runtime::block_on` inside an already-async component-async handler, and uses `.unwrap()`/`.expect()` — guest errors become traps instead of clean `Err` returns. Replace with `?`/proper error propagation.
+- [x] `task/http` calls `wstd::runtime::block_on` inside an already-async component-async handler, and uses `.unwrap()`/`.expect()` — guest errors become traps instead of clean `Err` returns. Replace with `?`/proper error propagation.
 
 ---
 

@@ -9,9 +9,10 @@ crate-type = ["cdylib"]
 
 [dependencies]
 anyhow = { workspace = true }
+http-body-util = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+wasip3 = { workspace = true, features = ["http-compat"] }
 wit-bindgen = { workspace = true }
-wstd = { workspace = true }
 
 wasmq-task = { workspace = true }

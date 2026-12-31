@@ -6,11 +6,11 @@ default:
     @echo "No default task defined."
     just --list
 
-# Builds a example task into a WASM file
-build-task task:
+# Builds a example task into a WASM file (use `target` to build for `wasm32-wasip2`)
+build-task task target="wasm32-wasip3":
     rm ./{{task}}.wasm || true
-    cd ./task/{{task}} && cargo +nightly build --release --target wasm32-wasip2
-    mv ./target/wasm32-wasip2/release/{{task}}.wasm ./{{task}}.wasm
+    cd ./task/{{task}} && cargo build --release --target {{target}}
+    mv ./target/{{target}}/release/{{task}}.wasm ./{{task}}.wasm
 
 # Runs the DKC
 dkc:

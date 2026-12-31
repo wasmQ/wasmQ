@@ -20,6 +20,7 @@ in the background instead of blocking your server's thread.
 
 - `wasmq`: The wasmq CLI and server
 - `just`: Command runner used for convenience
+- Rust _stable_ with the `wasm32-wasip3` target: `rustup target add wasm32-wasip3`
 
 ## Building an example task
 
@@ -36,6 +37,13 @@ just build-task http
 
 This will compile the example HTTP task located at `task/http` into WebAssembly format and copy
 the output file to the current directory.
+
+Tasks target WASI 0.3 (`wasm32-wasip3`) by default. Tasks built for WASI 0.2 (`wasm32-wasip2`)
+are supported as well, pass the target to build one:
+
+```bash
+just build-task sum wasm32-wasip2
+```
 
 ## Starting the wasmq server
 

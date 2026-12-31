@@ -13,4 +13,4 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 wit-bindgen = "0.51"
 
-wasmq-task = "0.0.0-pre.b8589f5"
+wasmq-task = "0.0.0-pre.6a3850b"

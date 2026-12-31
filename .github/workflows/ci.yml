@@ -54,14 +54,30 @@ jobs:
     name: Tasks Integrity
     needs: cq
     strategy:
+      fail-fast: false
       matrix:
         include:
           - task: fibonacci
+            target: wasm32-wasip3
             args: "10"
+            expect: ". == 55"
           - task: http
+            target: wasm32-wasip3
             args: '{"api_url":"https://httpbin.org/post","data":{"sample_key":"sample_value"}}'
+            expect: '.status == 200 and .body.json.sample_key == "sample_value"'
           - task: sum
+            target: wasm32-wasip3
             args: "[1, 2, 3, 4, 5]"
+            expect: ". == 15"
+          # Tasks built for WASI 0.2 must keep running on the same executor
+          - task: fibonacci
+            target: wasm32-wasip2
+            args: "10"
+            expect: ". == 55"
+          - task: sum
+            target: wasm32-wasip2
+            args: "[1, 2, 3, 4, 5]"
+            expect: ". == 15"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -70,19 +86,16 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: nightly
+          targets: ${{ matrix.target }}
 
       - name: Setup Rust Cache
         uses: Swatinem/rust-cache@v2
-
-      - name: Install Target on Toolchain
-        run: rustup target add wasm32-wasip2 --toolchain nightly
 
       - name: Setup Just
         uses: extractions/setup-just@v3
 
       - name: Build Wasm Task
-        run: just build-task ${{ matrix.task }}
+        run: just build-task ${{ matrix.task }} ${{ matrix.target }}
 
       - name: Download Binary
         uses: actions/download-artifact@v7
@@ -91,11 +104,13 @@ jobs:
           path: ./bin
 
       - name: Run Task
+        shell: bash # enables `pipefail`
         run: |
           chmod +x ./bin/wasmq
           ./bin/wasmq task run \
             --source ./${{ matrix.task }}.wasm \
-            --args '${{ matrix.args }}'
+            --args '${{ matrix.args }}' | tee output.json
+          jq -e '${{ matrix.expect }}' output.json
 
   tests:
     name: Run Tests

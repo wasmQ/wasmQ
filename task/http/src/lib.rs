@@ -1,5 +1,7 @@
+use http_body_util::BodyExt;
 use serde_json::Value;
-use wstd::http::{Body, BodyExt, Client, Method, Request};
+use wasip3::http::client;
+use wasip3::http_compat::{Request, http_from_wasi_response, http_into_wasi_request};
 
 use wasmq_task::{wasmq_handler, wasmq_object};
 
@@ -17,19 +19,13 @@ struct Response {
 
 #[wasmq_handler]
 async fn send_http_request(config: Config) -> Result<Response> {
-    wstd::runtime::block_on(async move {
-        let client = Client::new();
-        let mut request = Request::builder();
-        request = request.uri(config.api_url).method(Method::POST);
+    let payload = serde_json::to_string(&config.data)?;
+    let request = Request::<()>::post(config.api_url).body(payload)?;
+    let response = client::send(http_into_wasi_request(request)?).await?;
+    let response = http_from_wasi_response(response)?;
+    let status = response.status().as_u16();
+    let bytes = response.into_body().collect().await?.to_bytes();
+    let body = serde_json::from_slice(&bytes)?;
 
-        let body = Body::from_json(&config.data).expect("Bad body");
-        let request = request.body(body).unwrap();
-        let response = client.send(request).await.unwrap();
-        let status = response.status().as_u16();
-        let body = response.into_body().into_boxed_body().collect().await?;
-        let bytes = body.to_bytes();
-        let json = serde_json::from_slice::<serde_json::Value>(&bytes)?;
-
-        Ok(Response { status, body: json })
-    })
+    Ok(Response { status, body })
 }

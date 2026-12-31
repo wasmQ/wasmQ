@@ -24,7 +24,7 @@ Severity legend:
 
 - `wasmq run` starts the Hub. The Hub re-executes its own binary to spawn the `component storage|scheduler|executor` child processes.
 - The Scheduler polls Storage for due jobs, sends `ClaimJob` to Storage and `ExecuteJob` to an Executor.
-- The Executor loads the `.wasm` from `~/.wasmq/repository`, runs it with Wasmtime (component model plus WASI p2 plus wasi-http) and reports `JobCompleted` to Storage.
+- The Executor loads the `.wasm` from `~/.wasmq/repository`, runs it with Wasmtime (component model plus WASI p2 and p3 plus wasi-http) and reports `JobCompleted` to Storage.
 
 ---
 
