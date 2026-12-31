@@ -2,11 +2,12 @@
 
 use std::time::SystemTime;
 
-use anyhow::{Context, Error, Result, bail};
+use anyhow::{Context, Error, Result, bail, ensure};
 use prost_types::Timestamp;
 use serde_json::Value;
 
 use wasmq::proto::job::{Job, JobQuery, JobResult, JobStatus};
+use wasmq::proto::task::TaskIdentifier;
 
 use crate::proto;
 
@@ -78,6 +79,33 @@ impl TryFrom<proto::JobResult> for JobResult {
     }
 }
 
+impl From<TaskIdentifier> for proto::TaskIdentifier {
+    fn from(task: TaskIdentifier) -> Self {
+        Self {
+            namespace: task.namespace,
+            name: task.name,
+            version: task.version.to_string(),
+        }
+    }
+}
+
+impl TryFrom<proto::TaskIdentifier> for TaskIdentifier {
+    type Error = Error;
+
+    fn try_from(task: proto::TaskIdentifier) -> Result<Self> {
+        ensure!(
+            !task.namespace.is_empty() && !task.name.is_empty(),
+            "Task namespace and name cannot be empty"
+        );
+
+        Ok(Self {
+            namespace: task.namespace,
+            name: task.name,
+            version: task.version.parse().context("Invalid task version")?,
+        })
+    }
+}
+
 impl From<Job> for proto::Job {
     fn from(job: Job) -> Self {
         Self {
@@ -86,7 +114,7 @@ impl From<Job> for proto::Job {
             args_json: job.args.to_string(),
             status: proto::JobStatus::from(job.status).into(),
             scheduled_at: Some(job.scheduled_at.into()),
-            task: job.task.to_string(),
+            task: Some(job.task.into()),
             started_at: job.started_at.map(Into::into),
             completed_at: job.completed_at.map(Into::into),
             errors: job.errors,
@@ -110,7 +138,7 @@ impl TryFrom<proto::Job> for Job {
             name: job.name,
             args: serde_json::from_str(&job.args_json).context("Invalid job args")?,
             scheduled_at: into_system_time(job.scheduled_at)?.context("Missing scheduled_at")?,
-            task: job.task.parse()?,
+            task: job.task.context("Missing task")?.try_into()?,
             started_at: into_system_time(job.started_at)?,
             completed_at: into_system_time(job.completed_at)?,
             errors: job.errors,
@@ -183,5 +211,19 @@ mod tests {
     fn job_without_required_fields_is_rejected() {
         assert!(Job::try_from(proto::Job::default()).is_err());
         assert!(JobResult::try_from(proto::JobResult::default()).is_err());
+    }
+
+    #[test]
+    fn invalid_task_is_rejected() {
+        let task = |namespace: &str, name: &str, version: &str| proto::TaskIdentifier {
+            namespace: namespace.into(),
+            name: name.into(),
+            version: version.into(),
+        };
+
+        assert!(TaskIdentifier::try_from(task("test", "my-task", "0.1.0")).is_ok());
+        assert!(TaskIdentifier::try_from(task("", "my-task", "0.1.0")).is_err());
+        assert!(TaskIdentifier::try_from(task("test", "", "0.1.0")).is_err());
+        assert!(TaskIdentifier::try_from(task("test", "my-task", "one")).is_err());
     }
 }

@@ -24,8 +24,7 @@ message Job {
   string args_json = 3;
   JobStatus status = 4;
   google.protobuf.Timestamp scheduled_at = 5;
-  // <namespace>/<name>@<version>
-  string task = 6;
+  TaskIdentifier task = 6;
   google.protobuf.Timestamp started_at = 7;
   google.protobuf.Timestamp completed_at = 8;
   repeated string errors = 9;
@@ -36,6 +35,13 @@ message Job {
   string metadata_json = 13;
   google.protobuf.Timestamp claimed_at = 14;
   optional string claimed_by = 15;
+}
+
+message TaskIdentifier {
+  string namespace = 1;
+  string name = 2;
+  // Semantic version
+  string version = 3;
 }
 
 message JobResult {
