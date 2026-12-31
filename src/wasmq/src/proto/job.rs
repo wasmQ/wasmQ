@@ -160,4 +160,7 @@ pub struct JobQuery {
     pub min_time: Option<SystemTime>,
     pub max_time: Option<SystemTime>,
     pub limit: Option<usize>,
+    /// When `true`, only matches jobs with attempts left (`attempts < max_attempts`)
+    #[serde(default)]
+    pub retryable: bool,
 }

@@ -3523,6 +3523,8 @@ name = "wasmq-scheduler"
 version = "0.0.0-pre.907c328"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "serde_json",
  "tokio",
  "tracing",
  "ulid",

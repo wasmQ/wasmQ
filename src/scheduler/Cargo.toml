@@ -19,3 +19,8 @@ ulid = { workspace = true }
 
 wasmq = { workspace = true }
 wasmq-ipc = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros"] }

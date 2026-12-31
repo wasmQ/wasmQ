@@ -29,6 +29,7 @@ pub async fn handler(
             max_time: None,
             min_time: None,
             limit: None,
+            retryable: false,
         }),
         reply_to: None,
     };

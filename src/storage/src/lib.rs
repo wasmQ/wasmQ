@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 
 use tracing::error;
+use wasmq::proto::job::JobStatus;
 use wasmq_ipc::channel::IpcServer;
 use wasmq_ipc::protocol::{Message, MessagePayload, ProcessType};
 use wasmq_ipc::transport::Transport;
@@ -97,6 +98,19 @@ impl Storage {
                     Some(MessagePayload::JobsResult(vec![]))
                 }
             },
+            // Only releasing a claim is supported, other transitions have their own messages
+            MessagePayload::UpdateJobStatus(id, status) => {
+                let result = match status {
+                    JobStatus::Scheduled => self
+                        .backend
+                        .release_job(id)
+                        .await
+                        .map_err(|err| format!("Failed to release job {id}: {err}")),
+                    status => Err(format!("Cannot set status of job {id} to {status}")),
+                };
+
+                Some(MessagePayload::JobUpdated(result))
+            }
             MessagePayload::Ping => Some(MessagePayload::Pong),
             MessagePayload::Shutdown => Some(MessagePayload::ShutdownAck),
             _ => None,
