@@ -1,5 +1,16 @@
+use std::env::home_dir;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
 use tokio::signal;
 use tracing::debug;
+
+/// Directory where wasmq keeps its data
+pub fn wasmq_home() -> Result<PathBuf> {
+    let home = home_dir().context("Failed to get home directory")?;
+
+    Ok(home.join(".wasmq"))
+}
 
 /// Waits for a shutdown signal (Ctrl+C or termination signal on Unix).
 pub async fn shutdown_signal() {

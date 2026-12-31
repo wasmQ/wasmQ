@@ -70,6 +70,21 @@ Visit the [releases page](https://github.com/wasmQ/wasmQ/releases) for more deta
 wasmq run
 ```
 
+This keeps wasmq in the foreground. To run it in the background instead:
+
+```bash
+wasmq run --detach
+```
+
+The command returns once wasmq is ready. Logs are written to `~/.wasmq/logs/wasmq.log`.
+
+```bash
+wasmq status
+wasmq stop
+```
+
+> Only one instance can run at a time per user.
+
 ## Register the Task in wasmq's Task Repository
 
 In order to have the wasmq Task reachable it must be registered in wasmq's Task Repository.
@@ -111,6 +126,13 @@ wasmq job ls -a
 ```
 
 This will list all jobs and its status.
+
+To browse jobs interactively, open the terminal UI. It connects to the running
+instance and refreshes by itself:
+
+```bash
+wasmq ui
+```
 
 ## Inspect a Job
 

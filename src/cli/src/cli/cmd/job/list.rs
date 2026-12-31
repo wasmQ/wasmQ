@@ -1,5 +1,3 @@
-use std::time::SystemTime;
-
 use anyhow::Result;
 use clap::Parser;
 use tabled::Tabled;
@@ -8,7 +6,7 @@ use ulid::Ulid;
 use wasmq::client::Client;
 use wasmq::proto::job::JobStatus;
 
-use crate::cli::utils::display::print_table;
+use crate::cli::utils::display::{print_table, time_to_execution};
 
 #[derive(Tabled)]
 struct JobListItem {
@@ -51,22 +49,7 @@ impl JobListOpt {
                         job.status != JobStatus::Completed
                     })
                     .map(|job| {
-                        let tte_duration = job
-                            .scheduled_at
-                            .duration_since(SystemTime::now())
-                            .unwrap_or_default();
-                        let tte_label = if job.status == JobStatus::Completed {
-                            "--".to_string()
-                        } else if tte_duration.as_secs() == 0 {
-                            "Due".to_string()
-                        } else {
-                            humantime::format_duration(tte_duration)
-                                .to_string()
-                                .split(' ')
-                                .next()
-                                .unwrap_or("N/A")
-                                .to_string()
-                        };
+                        let tte = time_to_execution(&job);
 
                         JobListItem {
                             id: job.id,
@@ -78,7 +61,7 @@ impl JobListOpt {
                                 None => "N/A".to_string(),
                             },
                             attempts: format!("{}/{}", job.attempts, job.max_attempts),
-                            tte: tte_label,
+                            tte,
                         }
                     })
                     .collect::<Vec<JobListItem>>();

@@ -1,7 +1,8 @@
 use std::env::current_exe;
 use std::fs::File;
-use std::io::Write;
+use std::io::{PipeReader, PipeWriter, Write, pipe};
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -24,6 +25,11 @@ pub struct Hub {
     storage: StorageClient,
     scheduler: SchedulerClient,
     config_path: PathBuf,
+    /// Stdin of every component. Nothing is written to it: components exit when
+    /// it closes, so they don't outlive the Hub even if it's killed.
+    components_stdin: PipeReader,
+    #[allow(dead_code)]
+    components_stdin_writer: PipeWriter,
     // Keep the TempDir alive for the lifetime of the Hub
     #[allow(dead_code)]
     session_dir: TempDir,
@@ -41,11 +47,15 @@ impl Hub {
         let storage = StorageClient::new(socket_dir(&config))?;
         let scheduler = SchedulerClient::new(socket_dir(&config))?;
 
+        let (components_stdin, components_stdin_writer) = pipe()?;
+
         Ok(Self {
             config,
             storage,
             scheduler,
             config_path,
+            components_stdin,
+            components_stdin_writer,
             session_dir,
         })
     }
@@ -103,6 +113,7 @@ impl Hub {
             .args(args)
             .arg("--config")
             .arg(&self.config_path)
+            .stdin(Stdio::from(self.components_stdin.try_clone()?))
             .kill_on_drop(true)
             .spawn()?;
 
