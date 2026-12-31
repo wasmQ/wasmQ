@@ -3,9 +3,7 @@ use bytes::Bytes;
 use serde_json::Value;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, Store};
-use wasmtime_wasi::p2::add_to_linker_async;
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
-use wasmtime_wasi_http::p2::add_only_http_to_linker_async;
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView, default_hooks};
 
 const HANDLER_FUNC_FQN: &str = "handler";
@@ -57,8 +55,13 @@ impl WasmtimeRuntime {
         let engine = Engine::new(&config)?;
         let mut linker = Linker::new(&engine);
 
-        add_to_linker_async(&mut linker)?;
-        add_only_http_to_linker_async(&mut linker)?;
+        // WASI 0.2 and 0.3 interfaces are versioned separately, so both can live in the
+        // same linker. This keeps tasks built for `wasm32-wasip2` running next to the
+        // ones built for `wasm32-wasip3`.
+        wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+        wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
+        wasmtime_wasi::p3::add_to_linker(&mut linker)?;
+        wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
 
         let json_value =
             serde_json::from_slice::<Value>(&input).context("Failed to parse input JSON")?;

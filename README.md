@@ -53,6 +53,7 @@ You can also download precompiled binaries from the [GitHub Releases](https://gi
 ### Pre-requisites
 
 - Rust toolchain (_stable_): Install Rust using [rustup](https://rustup.rs/).
+- Wasm target: Use `rustup target add wasm32-wasip3` to build the example tasks.
 - SQLx CLI: Use `cargo install sqlx-cli` to install the SQLx CLI tool.
 
 ## License
