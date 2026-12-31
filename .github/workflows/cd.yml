@@ -93,6 +93,9 @@ jobs:
           # Create tar.gz archive
           tar -czf $BINARY_NAME.tar.gz $BINARY_NAME
 
+          # Create SHA-256 checksum (`shasum` is available on both Linux and macOS runners)
+          shasum -a 256 $BINARY_NAME.tar.gz > $BINARY_NAME.tar.gz.sha256
+
           # Store artifact name for later use
           echo "ARTIFACT_NAME=$BINARY_NAME.tar.gz" >> $GITHUB_ENV
 
@@ -100,7 +103,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT_NAME }}
-          path: ${{ env.ARTIFACT_NAME }}
+          path: |
+            ${{ env.ARTIFACT_NAME }}
+            ${{ env.ARTIFACT_NAME }}.sha256
+          if-no-files-found: error
 
   release:
     name: Create Release
@@ -159,10 +165,10 @@ jobs:
             --generate-notes \
             $IS_PRERELEASE
 
-          # Upload all binary artifacts
+          # Upload all binary artifacts and their checksums
           for artifact_dir in ./artifacts/*/; do
             if [ -d "$artifact_dir" ]; then
-              for file in "$artifact_dir"*.tar.gz; do
+              for file in "$artifact_dir"*.tar.gz "$artifact_dir"*.tar.gz.sha256; do
                 if [ -f "$file" ]; then
                   echo "Uploading $(basename "$file")"
                   gh release upload "${{ env.CRATE_VERSION }}" "$file"

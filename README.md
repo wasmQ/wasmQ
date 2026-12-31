@@ -11,6 +11,21 @@
 
 ## Installation
 
+### Install Script
+
+On Linux (x64 and arm64, glibc 2.39 or newer) and macOS (Apple Silicon), install the latest release with:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/wasmQ/wasmQ/main/install.sh | sh
+```
+
+The script checks the download against its published SHA-256 checksum and installs `wasmq` to `~/.local/bin`.
+Set `WASMQ_INSTALL_DIR` to install it elsewhere, or `WASMQ_VERSION` to install a specific release tag:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/wasmQ/wasmQ/main/install.sh | WASMQ_INSTALL_DIR=/opt/bin WASMQ_VERSION=<tag> sh
+```
+
 ### Docker
 
 A Docker image is available as well. You can pull it from GitHub Container Registry.
