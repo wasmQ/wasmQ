@@ -219,6 +219,7 @@ fn shown(job: &Job, details: JobDetails) -> String {
             job: Some(job),
             details: Some(&details),
             tab,
+            cursor: Default::default(),
         }
         .render(area, &mut buffer, &mut JobScroll::default());
     }

@@ -52,7 +52,26 @@ pub enum View {
         id: Ulid,
         tab: Tab,
         scroll: JobScroll,
+        details: DetailsCursor,
     },
+}
+
+/// Position in the Details panel of the Job page
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DetailsCursor {
+    /// `None` while the tabs have the focus
+    pub row: Option<usize>,
+    /// Whether the last key copied the row
+    pub copied: bool,
+}
+
+/// Rows of the Details panel, as keys and values
+pub fn job_fields(job: &Job) -> [(&'static str, String); 3] {
+    [
+        ("Task", job.task.to_string()),
+        ("Job", job.name.clone()),
+        ("Job ID", job.id.to_string()),
+    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +117,8 @@ pub struct App {
     pub table: TableState,
     /// Of the Job which was last opened
     details: Option<(Ulid, Result<JobDetails, String>)>,
+    /// Text waiting to be copied
+    clipboard: Option<String>,
     /// Newest first
     jobs: Vec<Job>,
     /// Tracked by ID so that the selection stays on its job when the list changes
@@ -117,6 +138,7 @@ impl App {
             scope: Scope::Active,
             table: TableState::default(),
             details: None,
+            clipboard: None,
             jobs: Vec::new(),
             selected: None,
             quit: false,
@@ -129,6 +151,10 @@ impl App {
 
     pub fn job(&self, id: Ulid) -> Option<&Job> {
         self.jobs.iter().find(|job| job.id == id)
+    }
+
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
     }
 
     /// The Job whose page is open
@@ -197,27 +223,75 @@ impl App {
 
         if self.is_typing_filter {
             self.on_filter_key(key.code);
-        } else if let View::Job { tab, scroll, .. } = &mut self.view {
-            // Following starts again once rendering reaches the end
-            let logs = scroll.logs.unwrap_or(usize::MAX);
+        } else if matches!(self.view, View::Job { .. }) {
+            self.on_job_key(key.code);
+        } else {
+            self.on_jobs_key(key.code);
+        }
+    }
 
-            match key.code {
+    fn on_job_key(&mut self, key: KeyCode) {
+        let View::Job {
+            id,
+            tab,
+            scroll,
+            details,
+        } = &mut self.view
+        else {
+            return;
+        };
+
+        details.copied = false;
+
+        if key == KeyCode::Tab {
+            details.row = match details.row {
+                Some(_) => None,
+                None => Some(0),
+            };
+            return;
+        }
+
+        if let Some(row) = &mut details.row {
+            let Some(job) = self.jobs.iter().find(|job| job.id == *id) else {
+                details.row = None;
+                return;
+            };
+            let fields = job_fields(job);
+
+            match key {
+                KeyCode::Down | KeyCode::Char('j') => *row = (*row + 1).min(fields.len() - 1),
+                KeyCode::Up | KeyCode::Char('k') => *row = row.saturating_sub(1),
+                KeyCode::Char('y') => {
+                    self.clipboard = fields.get(*row).map(|(_, value)| value.clone());
+                    details.copied = true;
+                }
                 KeyCode::Char('q') => self.quit = true,
                 KeyCode::Esc => self.view = View::Jobs,
                 KeyCode::Char(']') => *tab = tab.step(1),
                 KeyCode::Char('[') => *tab = tab.step(Tab::ALL.len() - 1),
-                KeyCode::Char('J') => scroll.args = scroll.args.saturating_add(1),
-                KeyCode::Char('K') => scroll.args = scroll.args.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => scroll.logs = Some(logs.saturating_add(1)),
-                KeyCode::Up | KeyCode::Char('k') => scroll.logs = Some(logs.saturating_sub(1)),
-                KeyCode::PageDown => scroll.logs = Some(logs.saturating_add(PAGE)),
-                KeyCode::PageUp => scroll.logs = Some(logs.saturating_sub(PAGE)),
-                KeyCode::Home | KeyCode::Char('g') => scroll.logs = Some(0),
-                KeyCode::End | KeyCode::Char('G') => scroll.logs = None,
                 _ => {}
             }
-        } else {
-            self.on_jobs_key(key.code);
+
+            return;
+        }
+
+        // Following starts again once rendering reaches the end
+        let logs = scroll.logs.unwrap_or(usize::MAX);
+
+        match key {
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Esc => self.view = View::Jobs,
+            KeyCode::Char(']') => *tab = tab.step(1),
+            KeyCode::Char('[') => *tab = tab.step(Tab::ALL.len() - 1),
+            KeyCode::Char('J') => scroll.args = scroll.args.saturating_add(1),
+            KeyCode::Char('K') => scroll.args = scroll.args.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => scroll.logs = Some(logs.saturating_add(1)),
+            KeyCode::Up | KeyCode::Char('k') => scroll.logs = Some(logs.saturating_sub(1)),
+            KeyCode::PageDown => scroll.logs = Some(logs.saturating_add(PAGE)),
+            KeyCode::PageUp => scroll.logs = Some(logs.saturating_sub(PAGE)),
+            KeyCode::Home | KeyCode::Char('g') => scroll.logs = Some(0),
+            KeyCode::End | KeyCode::Char('G') => scroll.logs = None,
+            _ => {}
         }
     }
 
@@ -245,6 +319,7 @@ impl App {
                         id,
                         tab: Tab::Logs,
                         scroll: JobScroll::default(),
+                        details: DetailsCursor::default(),
                     };
                 }
             }
@@ -408,6 +483,20 @@ pub mod tests {
 
         press(&mut app, &[KeyCode::Char('q')]);
         assert!(app.should_quit());
+    }
+
+    #[test]
+    fn copies_the_selected_detail() {
+        let mut app = app(vec![job(1, "greet", JobStatus::Scheduled)]);
+        press(&mut app, &[KeyCode::Enter, KeyCode::Char('y')]);
+        assert_eq!(app.take_clipboard(), None, "the panel is not focused");
+
+        let down = KeyCode::Down;
+        press(&mut app, &[KeyCode::Tab, down, KeyCode::Char('y')]);
+        assert_eq!(app.take_clipboard().as_deref(), Some("greet"));
+
+        press(&mut app, &[down, down, KeyCode::Char('y')]);
+        assert_eq!(app.take_clipboard(), Some(Ulid(1).to_string()));
     }
 
     #[test]

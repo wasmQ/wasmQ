@@ -20,7 +20,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     match app.view {
         View::Jobs => jobs::draw(frame, app, &template),
-        View::Job { id, tab, scroll } => job::draw(frame, app, &template, id, tab, scroll),
+        View::Job {
+            id,
+            tab,
+            scroll,
+            details,
+        } => job::draw(frame, app, &template, id, tab, scroll, details),
     }
 }
 

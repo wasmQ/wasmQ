@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use crossterm::clipboard::CopyToClipboard;
+use crossterm::execute;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 use tokio::sync::mpsc::{Receiver, Sender, channel};
@@ -69,7 +71,15 @@ async fn run(mut terminal: DefaultTerminal) -> Result<()> {
 
         tokio::select! {
             event = events.recv() => match event.context("Terminal input closed")?? {
-                Event::Key(key) if key.is_press() => app.on_key(key),
+                Event::Key(key) if key.is_press() => {
+                    app.on_key(key);
+
+                    // Through the terminal (OSC 52), which also works over SSH
+                    if let Some(text) = app.take_clipboard() {
+                        execute!(stdout(), CopyToClipboard::to_clipboard_from(text))
+                            .context("Failed to copy to the clipboard")?;
+                    }
+                }
                 _ => {}
             },
             Some(update) = updates.recv() => app.on_update(update),

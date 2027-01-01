@@ -1,20 +1,20 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Stylize;
-use ratatui::text::{Line, Span};
+use ratatui::style::{Color, Stylize};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph, Row, StatefulWidget, Table, Widget, Wrap};
 
 use wasmq::proto::job::{Job, JobDetails, JobStatus};
 use wasmq_secret::references;
 
-use crate::cli::cmd::ui::app::{JobScroll, Tab};
+use crate::cli::cmd::ui::app::{DetailsCursor, JobScroll, Tab, job_fields};
 use crate::cli::cmd::ui::components::atoms::{json, wrap};
 use crate::cli::cmd::ui::components::organisms::{JobStats, JobSummary};
 
 /// Narrower than this, the columns become rows
 const COLUMNS_MIN_WIDTH: u16 = 100;
-/// Three lines and the borders
-const TASK_HEIGHT: u16 = 5;
+/// Width of the keys in the Details panel, and the space after them
+const KEY_WIDTH: u16 = 7;
 
 pub struct JobDetail<'a> {
     /// `None` if it no longer exists
@@ -22,6 +22,7 @@ pub struct JobDetail<'a> {
     /// `None` until they arrive
     pub details: Option<&'a Result<JobDetails, String>>,
     pub tab: Tab,
+    pub cursor: DetailsCursor,
 }
 
 impl StatefulWidget for JobDetail<'_> {
@@ -35,36 +36,38 @@ impl StatefulWidget for JobDetail<'_> {
             return;
         };
 
-        let [task, args, permissions, tabs] = if area.width < COLUMNS_MIN_WIDTH {
-            Layout::vertical([
-                Constraint::Length(TASK_HEIGHT),
-                Constraint::Length(6),
-                Constraint::Length(6),
-                Constraint::Min(0),
-            ])
-            .areas(area)
+        let columns = area.width >= COLUMNS_MIN_WIDTH;
+        let [left, right] = if columns {
+            Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)]).areas(area)
         } else {
-            let [left, right] =
-                Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)])
-                    .areas(area);
+            [area, area]
+        };
+        // Values which don't fit continue on the next line, so all can be read
+        let value_width = left.width.saturating_sub(2 + KEY_WIDTH);
+        let fields = job_fields(job).map(|(key, value)| (key, wrap(value.into(), value_width)));
+        let lines: usize = fields.iter().map(|(_, value)| value.len()).sum();
+        let details_height = u16::try_from(lines + 2).unwrap_or(u16::MAX);
+
+        let [task, args, permissions, tabs] = if columns {
             let [task, args, permissions] = Layout::vertical([
-                Constraint::Length(TASK_HEIGHT),
+                Constraint::Length(details_height),
                 Constraint::Fill(2),
                 Constraint::Fill(1),
             ])
             .areas(left);
 
             [task, args, permissions, right]
+        } else {
+            Layout::vertical([
+                Constraint::Length(details_height),
+                Constraint::Length(6),
+                Constraint::Length(6),
+                Constraint::Min(0),
+            ])
+            .areas(area)
         };
 
-        // Without labels, so that the ID fits in the narrow column
-        Paragraph::new(vec![
-            Line::from(job.task.to_string()),
-            Line::from(job.name.as_str()),
-            Line::from(job.id.to_string()),
-        ])
-        .block(section("Task"))
-        .render(task, buf);
+        render_fields(fields, self.cursor, task, buf);
         render_args(job, args, buf, &mut scroll.args);
         render_permissions(job, self.details, permissions, buf);
         self.render_tabs(job, tabs, buf, &mut scroll.logs);
@@ -86,7 +89,7 @@ impl JobDetail<'_> {
             })
             .collect();
         let block = Block::bordered()
-            .border_style(ratatui::style::Color::Cyan)
+            .border_style(Color::Cyan)
             .title(Line::from(titles));
         let inner = block.inner(area);
         block.render(area, buf);
@@ -124,6 +127,37 @@ impl JobDetail<'_> {
 /// A side panel
 fn section(title: &str) -> Block<'_> {
     Block::bordered().title(format!(" {title} ").bold())
+}
+
+fn render_fields(
+    fields: [(&str, Vec<Line<'static>>); 3],
+    cursor: DetailsCursor,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    let mut block = section(if cursor.copied {
+        "Details (copied)"
+    } else {
+        "Details"
+    });
+
+    if cursor.row.is_some() {
+        block = block.border_style(Color::Yellow);
+    }
+
+    let rows = fields.into_iter().enumerate().map(|(index, (key, value))| {
+        let height = u16::try_from(value.len()).unwrap_or(u16::MAX);
+        let row = Row::new([Text::from(key.yellow()), Text::from(value)]).height(height);
+
+        if cursor.row == Some(index) {
+            row.reversed()
+        } else {
+            row
+        }
+    });
+    let widths = [Constraint::Length(KEY_WIDTH - 1), Constraint::Fill(1)];
+
+    Widget::render(Table::new(rows, widths).block(block), area, buf);
 }
 
 fn render_args(job: &Job, area: Rect, buf: &mut Buffer, scroll: &mut u16) {

@@ -2,14 +2,16 @@ use ratatui::Frame;
 use ulid::Ulid;
 
 use super::draw_header;
-use crate::cli::cmd::ui::app::{App, JobScroll, Tab, View};
+use crate::cli::cmd::ui::app::{App, DetailsCursor, JobScroll, Tab, View};
 use crate::cli::cmd::ui::components::molecules::Breadcrumbs;
 use crate::cli::cmd::ui::components::organisms::JobDetail;
 use crate::cli::cmd::ui::components::templates::Browser;
 
-const JOB_KEYS: [(&str, &str); 6] = [
+const JOB_KEYS: [(&str, &str); 8] = [
     ("[/]", "Tabs"),
-    ("j/k", "Scroll logs"),
+    ("tab", "Focus details"),
+    ("j/k", "Move/scroll"),
+    ("y", "Copy detail"),
     ("J/K", "Scroll args"),
     ("G", "Follow logs"),
     ("esc", "Back"),
@@ -23,6 +25,7 @@ pub fn draw(
     id: Ulid,
     tab: Tab,
     mut scroll: JobScroll,
+    cursor: DetailsCursor,
 ) {
     draw_header(frame, app, template, &JOB_KEYS);
 
@@ -30,6 +33,7 @@ pub fn draw(
         job: app.job(id),
         details: app.details(id),
         tab,
+        cursor,
     };
     frame.render_stateful_widget(detail, template.body, &mut scroll);
     frame.render_widget(
@@ -37,5 +41,10 @@ pub fn draw(
         template.breadcrumbs,
     );
 
-    app.view = View::Job { id, tab, scroll };
+    app.view = View::Job {
+        id,
+        tab,
+        scroll,
+        details: cursor,
+    };
 }
