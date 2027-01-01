@@ -35,7 +35,7 @@ docker pull ghcr.io/wasmq/wasmq:latest
 ```
 
 ```bash
-docker run -p 6283:6283 ghcr.io/wasmq/wasmq
+docker run -p 9276:9276 ghcr.io/wasmq/wasmq
 ```
 
 Then use `wasmq` CLI as regularly. `wasmq` CLI will perform requests to the `wasmq`

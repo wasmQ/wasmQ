@@ -214,7 +214,7 @@ pub mod tests {
     }
 
     pub fn app(jobs: Vec<Job>) -> App {
-        let mut app = App::new("http://localhost:6283");
+        let mut app = App::new("http://localhost:9276");
         app.on_update(Update {
             jobs: Ok(jobs),
             pid: Some(42),

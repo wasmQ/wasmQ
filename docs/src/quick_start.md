@@ -53,7 +53,7 @@ Run a wasmq instance, you can either run it in Docker or locally.
 
 ```bash
 docker pull ghcr.io/wasmq/wasmq:latest
-docker run -p 6283:6283 ghcr.io/wasmq/wasmq
+docker run -p 9276:9276 ghcr.io/wasmq/wasmq
 ```
 
 > You can find more details on the GitHub's Docker

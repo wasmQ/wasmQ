@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn explains_how_to_start_when_disconnected() {
-        let mut app = App::new("http://localhost:6283");
+        let mut app = App::new("http://localhost:9276");
         app.on_update(Update {
             jobs: Err("refused".into()),
             pid: None,

@@ -28,7 +28,7 @@ impl StatusOpt {
 
         println!("wasmq is running (PID {pid})");
 
-        let client = Client::new("http://localhost:6283");
+        let client = Client::new("http://localhost:9276");
         let health = timeout(HEALTH_TIMEOUT, client.api.v0.health.retrieve())
             .await
             .context("Health check timed out")?

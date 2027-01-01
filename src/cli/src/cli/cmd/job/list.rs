@@ -31,7 +31,7 @@ pub struct JobListOpt {
 
 impl JobListOpt {
     pub async fn exec(&self) -> Result<()> {
-        let client = Client::new("http://localhost:6283");
+        let client = Client::new("http://localhost:9276");
 
         match client.api.v0.jobs.retrieve().await {
             Ok(jobs) => {

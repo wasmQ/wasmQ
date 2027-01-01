@@ -15,7 +15,7 @@ use crate::server::api::routes;
 use crate::server::state::Services;
 use crate::utils::shutdown_signal;
 
-const ADDRESS: &str = "0.0.0.0:6283";
+const ADDRESS: &str = "0.0.0.0:9276";
 
 pub async fn bind() -> Result<TcpListener> {
     TcpListener::bind(ADDRESS)
