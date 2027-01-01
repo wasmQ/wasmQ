@@ -131,6 +131,25 @@ mod tests {
             assert!(screen.contains(text), "{text} is missing in:\n{screen}");
         }
 
+        press(&mut app, &[KeyCode::Char(']')]);
+        let screen = render(&mut app, 140, 40);
+        assert!(screen.contains("Job hasn't completed yet"), "{screen}");
+
+        let mut finished = app.job(id).unwrap().clone();
+        finished.status = JobStatus::Completed;
+        app.on_update(Update {
+            jobs: Ok(vec![finished]),
+            pid: None,
+        });
+        let screen = render(&mut app, 140, 40);
+        assert!(screen.contains("Attempts:"), "{screen}");
+
+        press(&mut app, &[KeyCode::Char('[')]);
+        let screen = render(&mut app, 140, 50);
+        for text in ["CPU 0% peak", "Memory 0 B peak"] {
+            assert!(screen.contains(text), "{text} is missing in:\n{screen}");
+        }
+
         press(&mut app, &[KeyCode::Char('[')]);
         assert!(render(&mut app, 140, 40).contains("line 0"));
         for (width, height) in [(1, 1), (10, 3), (99, 12), (300, 80)] {

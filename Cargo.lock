@@ -1279,7 +1279,6 @@ name = "fibonacci"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "serde",
  "serde_json",
  "wasmq-task",
  "wit-bindgen 0.64.1",
@@ -4514,7 +4513,6 @@ name = "sum"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "serde",
  "serde_json",
  "wasmq-task",
  "wit-bindgen 0.64.1",
@@ -5551,7 +5549,6 @@ version = "0.0.0-pre.f8717be"
 dependencies = [
  "anyhow",
  "bytes",
- "clap",
  "http 1.6.0",
  "http-body",
  "http-body-util",

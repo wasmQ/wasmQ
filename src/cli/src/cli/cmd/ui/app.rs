@@ -32,15 +32,17 @@ pub enum View {
 pub enum Tab {
     Logs,
     Stats,
+    Summary,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 2] = [Tab::Logs, Tab::Stats];
+    pub const ALL: [Tab; 3] = [Tab::Logs, Tab::Stats, Tab::Summary];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Logs => "Logs",
             Tab::Stats => "Stats",
+            Tab::Summary => "Summary",
         }
     }
 

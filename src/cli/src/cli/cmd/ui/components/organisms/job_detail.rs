@@ -4,15 +4,17 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Row, StatefulWidget, Table, Widget, Wrap};
 
-use wasmq::proto::job::{Job, JobDetails};
+use wasmq::proto::job::{Job, JobDetails, JobStatus};
 use wasmq_secret::references;
 
 use crate::cli::cmd::ui::app::{JobScroll, Tab};
 use crate::cli::cmd::ui::components::atoms::{json, wrap};
-use crate::cli::cmd::ui::components::organisms::JobStats;
+use crate::cli::cmd::ui::components::organisms::{JobStats, JobSummary};
 
 /// Narrower than this, the columns become rows
 const COLUMNS_MIN_WIDTH: u16 = 100;
+/// Three lines and the borders
+const TASK_HEIGHT: u16 = 5;
 
 pub struct JobDetail<'a> {
     /// `None` if it no longer exists
@@ -33,11 +35,11 @@ impl StatefulWidget for JobDetail<'_> {
             return;
         };
 
-        let [args, permissions, task, tabs] = if area.width < COLUMNS_MIN_WIDTH {
+        let [task, args, permissions, tabs] = if area.width < COLUMNS_MIN_WIDTH {
             Layout::vertical([
+                Constraint::Length(TASK_HEIGHT),
                 Constraint::Length(6),
                 Constraint::Length(6),
-                Constraint::Length(3),
                 Constraint::Min(0),
             ])
             .areas(area)
@@ -45,21 +47,26 @@ impl StatefulWidget for JobDetail<'_> {
             let [left, right] =
                 Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)])
                     .areas(area);
-            let [args, permissions, task] = Layout::vertical([
+            let [task, args, permissions] = Layout::vertical([
+                Constraint::Length(TASK_HEIGHT),
                 Constraint::Fill(2),
                 Constraint::Fill(1),
-                Constraint::Length(3),
             ])
             .areas(left);
 
-            [args, permissions, task, right]
+            [task, args, permissions, right]
         };
 
+        // Without labels, so that the ID fits in the narrow column
+        Paragraph::new(vec![
+            Line::from(job.task.to_string()),
+            Line::from(job.name.as_str()),
+            Line::from(job.id.to_string()),
+        ])
+        .block(section("Task"))
+        .render(task, buf);
         render_args(job, args, buf, &mut scroll.args);
         render_permissions(job, self.details, permissions, buf);
-        Paragraph::new(job.task.to_string())
-            .block(section("Task"))
-            .render(task, buf);
         self.render_tabs(job, tabs, buf, &mut scroll.logs);
     }
 }
@@ -101,6 +108,11 @@ impl JobDetail<'_> {
         match self.tab {
             Tab::Logs => render_logs(details, inner, buf, scroll),
             Tab::Stats => JobStats {
+                is_running: job.status == JobStatus::Running,
+                samples: &details.telemetry.samples,
+            }
+            .render(inner, buf),
+            Tab::Summary => JobSummary {
                 job,
                 samples: &details.telemetry.samples,
             }
