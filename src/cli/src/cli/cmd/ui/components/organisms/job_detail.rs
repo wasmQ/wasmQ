@@ -1,6 +1,6 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Stylize};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph, Row, StatefulWidget, Table, Widget, Wrap};
 
@@ -8,7 +8,7 @@ use wasmq::proto::job::{Job, JobDetails, JobStatus};
 use wasmq_secret::references;
 
 use crate::cli::cmd::ui::app::{DetailsCursor, JobScroll, Tab, job_fields};
-use crate::cli::cmd::ui::components::atoms::{json, wrap};
+use crate::cli::cmd::ui::components::atoms::{job_status_color, json, tabs, wrap};
 use crate::cli::cmd::ui::components::organisms::{JobStats, JobSummary};
 
 /// Narrower than this, the columns become rows
@@ -44,22 +44,35 @@ impl StatefulWidget for JobDetail<'_> {
         };
         // Values which don't fit continue on the next line, so all can be read
         let value_width = left.width.saturating_sub(2 + KEY_WIDTH);
-        let fields = job_fields(job).map(|(key, value)| (key, wrap(value.into(), value_width)));
-        let lines: usize = fields.iter().map(|(_, value)| value.len()).sum();
-        let details_height = u16::try_from(lines + 2).unwrap_or(u16::MAX);
+        let [(_, task_id), rest @ ..] = job_fields(job);
+        let task_id = wrap(task_id.into(), left.width.saturating_sub(2));
+        let fields = rest.map(|(key, value)| {
+            let value = match key {
+                "Status" => Line::styled(value, status_style(&job.status)),
+                _ => Line::from(value),
+            };
 
-        let [task, args, permissions, tabs] = if columns {
-            let [task, args, permissions] = Layout::vertical([
-                Constraint::Length(details_height),
+            (key, wrap(value, value_width))
+        });
+        let lines: usize = fields.iter().map(|(_, value)| value.len()).sum();
+        let bordered = |lines: usize| Constraint::Length(u16::try_from(lines + 2).unwrap_or(0));
+        let task_height = bordered(task_id.len());
+        let details_height = bordered(lines);
+
+        let [task, identity, args, permissions, tabs] = if columns {
+            let [task, identity, args, permissions] = Layout::vertical([
+                task_height,
+                details_height,
                 Constraint::Fill(2),
                 Constraint::Fill(1),
             ])
             .areas(left);
 
-            [task, args, permissions, right]
+            [task, identity, args, permissions, right]
         } else {
             Layout::vertical([
-                Constraint::Length(details_height),
+                task_height,
+                details_height,
                 Constraint::Length(6),
                 Constraint::Length(6),
                 Constraint::Min(0),
@@ -67,7 +80,13 @@ impl StatefulWidget for JobDetail<'_> {
             .areas(area)
         };
 
-        render_fields(fields, self.cursor, task, buf);
+        render_task(task_id, self.cursor, task, buf);
+        // The first row is the Task panel
+        let cursor = DetailsCursor {
+            row: self.cursor.row.and_then(|row| row.checked_sub(1)),
+            copied: self.cursor.copied && self.cursor.row != Some(0),
+        };
+        render_fields(fields, cursor, identity, buf);
         render_args(job, args, buf, &mut scroll.args);
         render_permissions(job, self.details, permissions, buf);
         self.render_tabs(job, tabs, buf, &mut scroll.logs);
@@ -76,21 +95,12 @@ impl StatefulWidget for JobDetail<'_> {
 
 impl JobDetail<'_> {
     fn render_tabs(&self, job: &Job, area: Rect, buf: &mut Buffer, scroll: &mut Option<usize>) {
-        let titles: Vec<Span> = Tab::ALL
-            .iter()
-            .map(|tab| {
-                let title = format!(" {} ", tab.title());
-
-                if *tab == self.tab {
-                    title.black().on_cyan()
-                } else {
-                    title.cyan()
-                }
-            })
-            .collect();
-        let block = Block::bordered()
-            .border_style(Color::Cyan)
-            .title(Line::from(titles));
+        let titles = tabs(
+            Tab::ALL
+                .iter()
+                .map(|tab| (tab.title().to_string(), *tab == self.tab)),
+        );
+        let block = Block::bordered().border_style(Color::Cyan).title(titles);
         let inner = block.inner(area);
         block.render(area, buf);
 
@@ -125,12 +135,12 @@ impl JobDetail<'_> {
 }
 
 /// A side panel
-fn section(title: &str) -> Block<'_> {
+pub(super) fn section(title: &str) -> Block<'_> {
     Block::bordered().title(format!(" {title} ").bold())
 }
 
-fn render_fields(
-    fields: [(&str, Vec<Line<'static>>); 3],
+pub(super) fn render_fields<const N: usize>(
+    fields: [(&str, Vec<Line<'static>>); N],
     cursor: DetailsCursor,
     area: Rect,
     buf: &mut Buffer,
@@ -147,7 +157,15 @@ fn render_fields(
 
     let rows = fields.into_iter().enumerate().map(|(index, (key, value))| {
         let height = u16::try_from(value.len()).unwrap_or(u16::MAX);
-        let row = Row::new([Text::from(key.yellow()), Text::from(value)]).height(height);
+        // A value with a background colors its whole row
+        let style = value.first().map(|line| line.style).unwrap_or_default();
+        let key = match style.bg {
+            Some(_) => Span::raw(key),
+            None => key.yellow(),
+        };
+        let row = Row::new([Text::from(key), Text::from(value)])
+            .height(height)
+            .style(style);
 
         if cursor.row == Some(index) {
             row.reversed()
@@ -158,6 +176,33 @@ fn render_fields(
     let widths = [Constraint::Length(KEY_WIDTH - 1), Constraint::Fill(1)];
 
     Widget::render(Table::new(rows, widths).block(block), area, buf);
+}
+
+fn render_task(mut id: Vec<Line<'static>>, cursor: DetailsCursor, area: Rect, buf: &mut Buffer) {
+    let is_focused = cursor.row == Some(0);
+    let mut block = section(if is_focused && cursor.copied {
+        "Task (copied)"
+    } else {
+        "Task"
+    });
+
+    if is_focused {
+        block = block.border_style(Color::Yellow);
+        id = id.into_iter().map(|line| line.reversed()).collect();
+    }
+
+    Paragraph::new(id).block(block).render(area, buf);
+}
+
+/// The color of the status in the jobs list, behind text which can be read on it
+fn status_style(status: &JobStatus) -> Style {
+    let background = job_status_color(status);
+    let text = match background {
+        Color::Red | Color::DarkGray => Color::White,
+        _ => Color::Black,
+    };
+
+    Style::new().fg(text).bg(background)
 }
 
 fn render_args(job: &Job, area: Rect, buf: &mut Buffer, scroll: &mut u16) {

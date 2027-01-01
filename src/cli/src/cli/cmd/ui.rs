@@ -18,12 +18,9 @@ use tokio::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval, timeout};
 
-use ulid::Ulid;
-
 use wasmq::client::Client;
-use wasmq::proto::job::JobDetails;
 
-use self::app::{App, Update};
+use self::app::{App, Details, Open, Update};
 use crate::process::pid_file::running_pid;
 use crate::utils::{shutdown_signal, wasmq_home};
 
@@ -54,7 +51,7 @@ async fn run(mut terminal: DefaultTerminal) -> Result<()> {
     let mut app = App::new(URL);
     let mut events = read_events();
     let mut updates = poll_updates();
-    let (open_job, opened) = watch::channel(None);
+    let (open_page, opened) = watch::channel(None);
     let mut details = poll_details(opened);
     // Keeps relative times current between updates
     let mut redraw = interval(REDRAW_INTERVAL);
@@ -62,9 +59,9 @@ async fn run(mut terminal: DefaultTerminal) -> Result<()> {
     tokio::pin!(shutdown);
 
     while !app.should_quit() {
-        open_job.send_if_modified(|open| {
-            let changed = *open != app.open_job();
-            *open = app.open_job();
+        open_page.send_if_modified(|open| {
+            let changed = *open != app.open();
+            *open = app.open();
             changed
         });
         terminal.draw(|frame| pages::draw(frame, &mut app))?;
@@ -83,7 +80,7 @@ async fn run(mut terminal: DefaultTerminal) -> Result<()> {
                 _ => {}
             },
             Some(update) = updates.recv() => app.on_update(update),
-            Some((id, details)) = details.recv() => app.on_details(id, details),
+            Some(details) = details.recv() => app.on_details(details),
             _ = redraw.tick() => {}
             _ = &mut shutdown => break,
         }
@@ -117,10 +114,8 @@ fn poll_updates() -> Receiver<Update> {
     rx
 }
 
-type Details = (Ulid, Result<JobDetails, String>);
-
-/// Polls what's known about the open Job, starting as soon as one is opened
-fn poll_details(mut opened: watch::Receiver<Option<Ulid>>) -> Receiver<Details> {
+/// Polls what's known about the open page, starting as soon as one is opened
+fn poll_details(mut opened: watch::Receiver<Option<Open>>) -> Receiver<Details> {
     let (tx, rx) = channel(1);
 
     tokio::spawn(async move {
@@ -136,21 +131,31 @@ fn poll_details(mut opened: watch::Receiver<Option<Ulid>>) -> Receiver<Details> 
                 },
             }
 
-            let Some(id) = *opened.borrow_and_update() else {
+            let Some(open) = opened.borrow_and_update().clone() else {
                 continue;
             };
-            let details = match timeout(POLL_TIMEOUT, client.api.v0.jobs.details(id)).await {
-                Ok(result) => result.map_err(|err| format!("{err:#}")),
-                Err(_) => Err(format!("No response after {POLL_TIMEOUT:?}")),
+            let details = match open {
+                Open::Job(id) => Details::Job(id, request(client.api.v0.jobs.details(id)).await),
+                Open::Task(id) => {
+                    let details = request(client.api.v0.tasks.details(&id)).await;
+                    Details::Task(id, details)
+                }
             };
 
-            if tx.send((id, details)).await.is_err() {
+            if tx.send(details).await.is_err() {
                 break;
             }
         }
     });
 
     rx
+}
+
+async fn request<T>(response: impl Future<Output = Result<T>>) -> Result<T, String> {
+    match timeout(POLL_TIMEOUT, response).await {
+        Ok(result) => result.map_err(|err| format!("{err:#}")),
+        Err(_) => Err(format!("No response after {POLL_TIMEOUT:?}")),
+    }
 }
 
 async fn poll(tx: Sender<Update>) {
@@ -161,17 +166,15 @@ async fn poll(tx: Sender<Update>) {
     loop {
         interval.tick().await;
 
-        let jobs = match timeout(POLL_TIMEOUT, client.api.v0.jobs.retrieve()).await {
-            Ok(result) => result.map_err(|err| format!("{err:#}")),
-            Err(_) => Err(format!("No response after {POLL_TIMEOUT:?}")),
-        };
+        let jobs = request(client.api.v0.jobs.retrieve()).await;
+        let tasks = request(client.api.v0.tasks.retrieve()).await.ok();
         // There is no PID when the instance runs elsewhere, such as in Docker
         let pid = wasmq_home()
             .and_then(|home| running_pid(&home))
             .ok()
             .flatten();
 
-        if tx.send(Update { jobs, pid }).await.is_err() {
+        if tx.send(Update { jobs, tasks, pid }).await.is_err() {
             break;
         }
     }

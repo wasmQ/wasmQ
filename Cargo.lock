@@ -5595,6 +5595,8 @@ dependencies = [
  "bytes",
  "semver",
  "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
  "wasmq",
 ]

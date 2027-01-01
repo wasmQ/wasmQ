@@ -20,7 +20,7 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
 use wasmq::proto::job::{Job, JobDetails, JobQuery, JobResult};
-use wasmq::proto::task::TaskIdentifier;
+use wasmq::proto::task::{TaskIdentifier, TaskSummary};
 use wasmq_executor::network::NetworkGrants;
 use wasmq_ipc::client::StorageClient;
 use wasmq_ipc::transport::{Server, listen};
@@ -84,7 +84,7 @@ impl Backend for Tasks {
         Ok(self.0.get(id).cloned())
     }
 
-    async fn list(&self) -> Result<Vec<TaskIdentifier>> {
+    async fn list(&self) -> Result<Vec<TaskSummary>> {
         unimplemented!()
     }
 }

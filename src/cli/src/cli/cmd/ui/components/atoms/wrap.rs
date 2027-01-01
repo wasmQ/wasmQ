@@ -7,7 +7,7 @@ pub fn wrap(line: Line<'_>, width: u16) -> Vec<Line<'static>> {
     let mut rows = vec![Line::default()];
     let mut used = 0;
 
-    for span in line.spans {
+    for span in &line.spans {
         let mut piece = String::new();
 
         for c in span.content.chars() {
@@ -31,5 +31,6 @@ pub fn wrap(line: Line<'_>, width: u16) -> Vec<Line<'static>> {
         }
     }
 
-    rows
+    // The style of the line applies to each of its rows
+    rows.into_iter().map(|row| row.style(line.style)).collect()
 }

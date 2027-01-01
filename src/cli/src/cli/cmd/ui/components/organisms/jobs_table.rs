@@ -1,11 +1,10 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Rect};
 use ratatui::style::Style;
-use ratatui::widgets::{Paragraph, Row, StatefulWidget, Table, TableState, Widget, Wrap};
+use ratatui::widgets::{Block, Paragraph, Row, StatefulWidget, Table, TableState, Widget, Wrap};
 
 use wasmq::proto::job::Job;
 
-use crate::cli::cmd::ui::components::atoms::panel;
 use crate::cli::cmd::ui::components::molecules::job_row;
 
 const JOB_COLUMNS: [(&str, Constraint); 7] = [
@@ -20,8 +19,7 @@ const JOB_COLUMNS: [(&str, Constraint); 7] = [
 
 pub struct JobsTable<'a> {
     pub jobs: Vec<&'a Job>,
-    /// Which jobs are listed, such as "all"
-    pub scope: &'a str,
+    pub block: Block<'static>,
     /// Shown in place of the table when there are no jobs
     pub empty_message: String,
 }
@@ -30,7 +28,7 @@ impl StatefulWidget for JobsTable<'_> {
     type State = TableState;
 
     fn render(self, area: Rect, buf: &mut Buffer, state: &mut TableState) {
-        let panel = panel(format!(" Jobs({})[{}] ", self.scope, self.jobs.len()));
+        let panel = self.block;
 
         if self.jobs.is_empty() {
             Paragraph::new(self.empty_message)

@@ -3,19 +3,21 @@ use ulid::Ulid;
 
 use super::draw_header;
 use crate::cli::cmd::ui::app::{App, DetailsCursor, JobScroll, Tab, View};
-use crate::cli::cmd::ui::components::molecules::Breadcrumbs;
 use crate::cli::cmd::ui::components::organisms::JobDetail;
 use crate::cli::cmd::ui::components::templates::Browser;
 
-const JOB_KEYS: [(&str, &str); 8] = [
-    ("[/]", "Tabs"),
-    ("tab", "Focus details"),
-    ("j/k", "Move/scroll"),
-    ("y", "Copy detail"),
-    ("J/K", "Scroll args"),
-    ("G", "Follow logs"),
+pub const KEYS: [(&str, &str); 11] = [
+    ("[/]", "Switch tab"),
+    ("tab", "Focus panels"),
+    ("enter", "Open the task"),
+    ("j/k", "Move or scroll logs"),
+    ("y", "Copy the selected detail"),
     ("esc", "Back"),
     ("q", "Quit"),
+    ("J/K", "Scroll arguments"),
+    ("pgup/pgdn", "Scroll logs by a page"),
+    ("g", "Start of the logs"),
+    ("G", "Follow the logs"),
 ];
 
 pub fn draw(
@@ -27,7 +29,7 @@ pub fn draw(
     mut scroll: JobScroll,
     cursor: DetailsCursor,
 ) {
-    draw_header(frame, app, template, &JOB_KEYS);
+    draw_header(frame, app, template);
 
     let detail = JobDetail {
         job: app.job(id),
@@ -36,10 +38,6 @@ pub fn draw(
         cursor,
     };
     frame.render_stateful_widget(detail, template.body, &mut scroll);
-    frame.render_widget(
-        Breadcrumbs(&["jobs", &id.to_string()]),
-        template.breadcrumbs,
-    );
 
     app.view = View::Job {
         id,

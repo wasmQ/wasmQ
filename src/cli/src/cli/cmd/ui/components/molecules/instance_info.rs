@@ -1,10 +1,10 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::text::Line;
+use ratatui::widgets::Widget;
 
 use crate::cli::cmd::ui::app::Connection;
-use crate::cli::cmd::ui::components::atoms::field;
 
 /// Which instance the UI is connected to
 pub struct InstanceInfo<'a> {
@@ -22,11 +22,13 @@ impl Widget for InstanceInfo<'_> {
         };
         let pid = self.pid.map_or("n/a".to_string(), |pid| pid.to_string());
 
-        Paragraph::new(vec![
-            field("Server:", self.url.white()),
-            field("Status:", status),
-            field("PID:", pid.white()),
-            field("Version:", env!("CARGO_PKG_VERSION").white()),
+        Line::from(vec![
+            " Server: ".yellow(),
+            self.url.white(),
+            "  Status: ".yellow(),
+            status,
+            "  PID: ".yellow(),
+            pid.white(),
         ])
         .render(area, buf);
     }
