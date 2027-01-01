@@ -15,13 +15,18 @@ pub struct Resolved {
     pub redactor: Redactor,
 }
 
+/// Names of the secrets referred to by `args`
+pub fn references(args: &Value) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    collect(args, &mut names);
+    names
+}
+
 /// Replaces every reference in `args` by its value.
 ///
 /// The store is only used if there are references.
 pub fn resolve(args: &Value, task: &TaskIdentifier, store: &dyn SecretStore) -> Result<Resolved> {
-    let mut names = BTreeSet::new();
-    collect(args, &mut names);
-
+    let names = references(args);
     let mut args = args.clone();
 
     if names.is_empty() {

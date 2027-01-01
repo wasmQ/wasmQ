@@ -9,13 +9,14 @@ pub struct Browser {
     /// Empty unless the page has a prompt
     pub prompt: Rect,
     pub body: Rect,
-    pub breadcrumbs: Rect,
+    /// Breadcrumbs and key hints
+    pub footer: Rect,
 }
 
 impl Browser {
     pub fn new(area: Rect, has_prompt: bool) -> Self {
         let prompt_height = if has_prompt { FilterPrompt::HEIGHT } else { 0 };
-        let [header, prompt, body, breadcrumbs] = Layout::vertical([
+        let [header, prompt, body, footer] = Layout::vertical([
             Constraint::Length(Header::HEIGHT),
             Constraint::Length(prompt_height),
             Constraint::Min(3),
@@ -27,7 +28,7 @@ impl Browser {
             header,
             prompt,
             body,
-            breadcrumbs,
+            footer,
         }
     }
 }

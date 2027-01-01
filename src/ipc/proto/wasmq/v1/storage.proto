@@ -18,6 +18,9 @@ service StorageService {
   rpc StartJob(StartJobRequest) returns (StartJobResponse);
   // Records the outcome of a claimed or running job.
   rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse);
+  // Replaces what's known about the latest attempt of a job.
+  rpc StoreTelemetry(StoreTelemetryRequest) returns (StoreTelemetryResponse);
+  rpc GetTelemetry(GetTelemetryRequest) returns (GetTelemetryResponse);
 }
 
 message PingRequest {}
@@ -67,3 +70,17 @@ message CompleteJobRequest {
   JobResult result = 2;
 }
 message CompleteJobResponse {}
+
+message StoreTelemetryRequest {
+  string job_id = 1;
+  string telemetry_json = 2;
+}
+message StoreTelemetryResponse {}
+
+message GetTelemetryRequest {
+  string job_id = 1;
+}
+message GetTelemetryResponse {
+  // Unset if the job never ran
+  optional string telemetry_json = 1;
+}

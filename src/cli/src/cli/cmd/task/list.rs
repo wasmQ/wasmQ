@@ -25,9 +25,9 @@ impl TaskListOpt {
                 let data: Vec<TaskListItem> = tasks
                     .into_iter()
                     .map(|task| TaskListItem {
-                        namespace: task.namespace,
-                        name: task.name,
-                        version: task.version.to_string(),
+                        namespace: task.id.namespace,
+                        name: task.id.name,
+                        version: task.id.version.to_string(),
                     })
                     .collect();
 

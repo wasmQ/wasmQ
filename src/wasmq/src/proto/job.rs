@@ -154,6 +154,40 @@ impl Display for JobResult {
     }
 }
 
+/// What the latest attempt of a Job printed and used
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JobTelemetry {
+    /// Stdout and stderr of the Task, with secret values redacted
+    pub logs: String,
+    /// Whether output was dropped for being too long
+    pub logs_truncated: bool,
+    /// Oldest first
+    pub samples: Vec<Sample>,
+}
+
+/// Resource usage at a point of an attempt
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    /// Since the attempt started
+    pub elapsed_ms: u64,
+    /// CPU time used since the attempt started
+    pub cpu_ms: u64,
+    /// Of one core, since the previous sample
+    pub cpu_percent: f64,
+    /// Size of the Task's linear memories
+    pub memory_bytes: u64,
+    /// HTTP body bytes sent and received since the attempt started
+    pub network_bytes: u64,
+}
+
+/// What's known about a Job besides the Job itself
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JobDetails {
+    pub telemetry: JobTelemetry,
+    /// `host:port` endpoints the Task is currently granted
+    pub network: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobQuery {
     pub status: Option<JobStatus>,

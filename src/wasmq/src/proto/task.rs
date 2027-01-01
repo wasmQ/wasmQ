@@ -1,8 +1,29 @@
+use std::time::SystemTime;
 use std::{fmt::Display, str::FromStr};
 
 use anyhow::{Error, bail};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+
+/// A Task as listed
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSummary {
+    // Flattened, so that it still reads as a `TaskIdentifier`
+    #[serde(flatten)]
+    pub id: TaskIdentifier,
+    /// `None` if unknown
+    #[serde(default)]
+    pub uploaded_at: Option<SystemTime>,
+}
+
+/// What's known about a Task besides its identifier
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskDetails {
+    /// Size of the module
+    pub size_bytes: u64,
+    /// `host:port` endpoints the Task is currently granted
+    pub network: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TaskIdentifier {

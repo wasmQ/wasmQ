@@ -12,6 +12,7 @@ name = "wasmq_repository"
 path = "src/lib.rs"
 
 [dependencies]
+serde_json = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 bytes = { workspace = true }
@@ -20,3 +21,7 @@ semver = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-std", "io-util"] }
 
 wasmq = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+tempfile = { workspace = true }

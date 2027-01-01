@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use bytes::Bytes;
 
-use wasmq::proto::task::TaskIdentifier;
+use wasmq::proto::task::{TaskIdentifier, TaskSummary};
 
 use crate::backend::{Backend, LocalBackend};
 
@@ -33,7 +33,7 @@ impl TaskRepository {
         self.backend.find(id).await
     }
 
-    pub async fn list(&self) -> Result<Vec<TaskIdentifier>> {
+    pub async fn list(&self) -> Result<Vec<TaskSummary>> {
         self.backend.list().await
     }
 }

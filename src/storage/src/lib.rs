@@ -13,9 +13,10 @@ use wasmq::proto::job::{Job, JobQuery, JobResult};
 use wasmq_ipc::MAX_MESSAGE_SIZE;
 use wasmq_ipc::proto::storage_service_server::{StorageService, StorageServiceServer};
 use wasmq_ipc::proto::{
-    ClaimJobRequest, ClaimJobResponse, CompleteJobRequest, CompleteJobResponse, PingRequest,
-    PingResponse, QueryJobsRequest, QueryJobsResponse, ReleaseJobRequest, ReleaseJobResponse,
-    StartJobRequest, StartJobResponse, StoreJobRequest, StoreJobResponse,
+    ClaimJobRequest, ClaimJobResponse, CompleteJobRequest, CompleteJobResponse,
+    GetTelemetryRequest, GetTelemetryResponse, PingRequest, PingResponse, QueryJobsRequest,
+    QueryJobsResponse, ReleaseJobRequest, ReleaseJobResponse, StartJobRequest, StartJobResponse,
+    StoreJobRequest, StoreJobResponse, StoreTelemetryRequest, StoreTelemetryResponse,
 };
 
 use crate::backend::Backend;
@@ -148,6 +149,35 @@ impl StorageService for Storage {
             })?;
 
         Ok(Response::new(CompleteJobResponse {}))
+    }
+
+    async fn store_telemetry(
+        &self,
+        request: Request<StoreTelemetryRequest>,
+    ) -> Result<Response<StoreTelemetryResponse>, Status> {
+        let request = request.into_inner();
+        let id = parse_id(&request.job_id)?;
+
+        self.backend
+            .store_telemetry(id, request.telemetry_json)
+            .await
+            .map_err(|err| {
+                Status::internal(format!("Failed to store telemetry of job {id}: {err}"))
+            })?;
+
+        Ok(Response::new(StoreTelemetryResponse {}))
+    }
+
+    async fn get_telemetry(
+        &self,
+        request: Request<GetTelemetryRequest>,
+    ) -> Result<Response<GetTelemetryResponse>, Status> {
+        let id = parse_id(&request.into_inner().job_id)?;
+        let telemetry_json = self.backend.find_telemetry(id).await.map_err(|err| {
+            Status::internal(format!("Failed to find telemetry of job {id}: {err}"))
+        })?;
+
+        Ok(Response::new(GetTelemetryResponse { telemetry_json }))
     }
 }
 

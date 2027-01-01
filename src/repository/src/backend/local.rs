@@ -1,14 +1,16 @@
 use std::env::home_dir;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use bytes::Bytes;
-use tokio::fs::{File, create_dir_all, read, read_dir};
+use serde::{Deserialize, Serialize};
+use tokio::fs::{File, create_dir_all, metadata, read, read_dir, write};
 use tokio::io::AsyncWriteExt;
 
-use wasmq::proto::task::TaskIdentifier;
+use wasmq::proto::task::{TaskIdentifier, TaskSummary};
 
 use crate::backend::Backend;
 
@@ -28,6 +30,38 @@ impl LocalBackend {
         }
 
         Ok(Self { dir })
+    }
+}
+
+/// Kept next to each module
+#[derive(Serialize, Deserialize)]
+struct Metadata {
+    uploaded_at: SystemTime,
+}
+
+impl LocalBackend {
+    fn metadata_path(&self, id: &TaskIdentifier) -> PathBuf {
+        self.dir
+            .join(&id.namespace)
+            .join(format!("{}@{}.json", id.name, id.version))
+    }
+
+    /// Tasks stored without metadata go by the time their module was written
+    async fn uploaded_at(&self, id: &TaskIdentifier) -> Option<SystemTime> {
+        let stored = read(self.metadata_path(id)).await.ok();
+
+        if let Some(metadata) =
+            stored.and_then(|json| serde_json::from_slice::<Metadata>(&json).ok())
+        {
+            return Some(metadata.uploaded_at);
+        }
+
+        let module = self
+            .dir
+            .join(&id.namespace)
+            .join(format!("{}@{}.wasm", id.name, id.version));
+
+        metadata(module).await.ok()?.modified().ok()
     }
 }
 
@@ -58,6 +92,13 @@ impl Backend for LocalBackend {
             .await
             .context("Could not write to task file")?;
 
+        let metadata = Metadata {
+            uploaded_at: SystemTime::now(),
+        };
+        write(self.metadata_path(id), serde_json::to_vec(&metadata)?)
+            .await
+            .context("Could not write task metadata")?;
+
         Ok(())
     }
 
@@ -75,7 +116,7 @@ impl Backend for LocalBackend {
         Ok(None)
     }
 
-    async fn list(&self) -> Result<Vec<TaskIdentifier>> {
+    async fn list(&self) -> Result<Vec<TaskSummary>> {
         let mut tasks = Vec::new();
         let namespaces = read_dir(&self.dir)
             .await
@@ -114,7 +155,8 @@ impl Backend for LocalBackend {
                     {
                         match TaskIdentifier::from_str(&format!("{namespace}/{}", name_version)) {
                             Ok(id) => {
-                                tasks.push(id);
+                                let uploaded_at = self.uploaded_at(&id).await;
+                                tasks.push(TaskSummary { id, uploaded_at });
                             }
                             Err(e) => {
                                 bail!("Warning: Skipping invalid task file '{}': {}", file_name, e);
@@ -126,5 +168,41 @@ impl Backend for LocalBackend {
         }
 
         Ok(tasks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn lists_when_each_task_was_uploaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = LocalBackend {
+            dir: dir.path().into(),
+        };
+        let id: TaskIdentifier = "demo/mail@0.1.0".parse().unwrap();
+        let before = SystemTime::now();
+        backend.create(&id, Bytes::from("wasm")).await.unwrap();
+
+        let tasks = backend.list().await.unwrap();
+        assert_eq!(tasks.len(), 1, "metadata is not listed as a Task");
+        assert!(tasks[0].uploaded_at.unwrap() >= before);
+
+        let earlier = Metadata {
+            uploaded_at: SystemTime::UNIX_EPOCH + Duration::from_secs(60),
+        };
+        let json = serde_json::to_vec(&earlier).unwrap();
+        write(backend.metadata_path(&id), json).await.unwrap();
+        let tasks = backend.list().await.unwrap();
+        assert_eq!(tasks[0].uploaded_at, Some(earlier.uploaded_at));
+
+        // As stored by an earlier version
+        tokio::fs::remove_file(backend.metadata_path(&id))
+            .await
+            .unwrap();
+        assert!(backend.list().await.unwrap()[0].uploaded_at.is_some());
     }
 }
