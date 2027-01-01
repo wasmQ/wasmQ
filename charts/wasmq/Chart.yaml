@@ -1,0 +1,10 @@
+apiVersion: v2
+name: wasmq
+description: Job queue powered by WASM
+type: application
+# Both are overwritten with the release version when the chart is published
+version: 0.0.0
+appVersion: latest
+home: https://github.com/wasmQ/wasmQ
+sources:
+  - https://github.com/wasmQ/wasmQ

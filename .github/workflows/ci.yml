@@ -20,6 +20,22 @@ jobs:
       - name: Run Cargo Deny
         uses: EmbarkStudios/cargo-deny-action@v2
 
+  chart:
+    name: Helm Chart Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+
+      - name: Lint Chart
+        run: helm lint --strict charts/wasmq
+
+      - name: Render Chart
+        run: helm template wasmq charts/wasmq
+
   cq:
     name: Codebase Quality
     runs-on: ubuntu-latest

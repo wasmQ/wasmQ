@@ -1,0 +1,29 @@
+image:
+  repository: ghcr.io/wasmq/wasmq
+  # Defaults to the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  # The wasmq API has no authentication. Do not expose it outside the cluster.
+  type: ClusterIP
+  port: 9276
+
+persistence:
+  # Keeps jobs, tasks, secrets and the secrets key. Without it they are lost with the pod.
+  enabled: true
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  size: 1Gi
+  # Use a claim which already exists instead of creating one
+  existingClaim: ""
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
