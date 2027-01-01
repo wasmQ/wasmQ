@@ -21,6 +21,7 @@ use tokio::time::{sleep, timeout};
 
 use wasmq::proto::job::{Job, JobQuery, JobResult};
 use wasmq::proto::task::TaskIdentifier;
+use wasmq_executor::network::NetworkGrants;
 use wasmq_ipc::client::StorageClient;
 use wasmq_ipc::transport::{Server, listen};
 use wasmq_repository::TaskRepository;
@@ -130,6 +131,7 @@ impl Wasmq {
             0,
             TaskRepository::new(Arc::new(tasks)),
             secrets.clone(),
+            NetworkGrants::new(dir.path().into()),
         )
         .unwrap();
 
@@ -320,6 +322,7 @@ async fn jobs_without_references_need_no_secret_store() {
             dir.path().join("data"),
             dir.path().join("key"),
         )),
+        NetworkGrants::new(dir.path().join("data")),
     )
     .unwrap();
     let args = json!({ "text": "costs $secret", "list": [1, null] });

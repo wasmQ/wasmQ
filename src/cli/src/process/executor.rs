@@ -12,6 +12,7 @@ use tracing::{debug, error, warn};
 use wasmq::proto::job::{Job, JobResult};
 use wasmq::proto::task::TaskIdentifier;
 use wasmq_executor::Executor;
+use wasmq_executor::network::NetworkGrants;
 use wasmq_ipc::client::{SchedulerClient, StorageClient};
 use wasmq_repository::TaskRepository;
 use wasmq_secret::{AgeFileStore, SecretStore};
@@ -27,6 +28,7 @@ pub struct ExecutorProcess {
     executor: Arc<Executor>,
     repository: TaskRepository,
     secrets: Arc<dyn SecretStore>,
+    network: NetworkGrants,
     cache: Arc<RwLock<HashMap<TaskIdentifier, Bytes>>>,
 }
 
@@ -35,7 +37,9 @@ impl ExecutorProcess {
         let repository = TaskRepository::local().await?;
         let secrets = Arc::new(AgeFileStore::from_env(wasmq_home()?)?);
 
-        Self::with(socket_dir, id, repository, secrets)
+        let network = NetworkGrants::new(wasmq_home()?);
+
+        Self::with(socket_dir, id, repository, secrets, network)
     }
 
     pub(crate) fn with(
@@ -43,6 +47,7 @@ impl ExecutorProcess {
         id: u32,
         repository: TaskRepository,
         secrets: Arc<dyn SecretStore>,
+        network: NetworkGrants,
     ) -> Result<Self> {
         let cache = Arc::new(RwLock::new(HashMap::new()));
         let executor = Arc::new(Executor::new());
@@ -56,6 +61,7 @@ impl ExecutorProcess {
             executor,
             repository,
             secrets,
+            network,
             cache,
         })
     }
@@ -138,12 +144,13 @@ impl ExecutorProcess {
         };
 
         let secrets = Arc::clone(&self.secrets);
+        let network = self.network.clone();
 
         tokio::spawn(async move {
             debug!(%job_id, %tid, %exid, "Executing Job");
 
             let result = executor
-                .run_job(task, &job.args, &tid, secrets.as_ref())
+                .run_job(task, &job.args, &tid, secrets.as_ref(), &network)
                 .await;
             let job_result = match result {
                 Ok(output) => JobResult::Success(output),

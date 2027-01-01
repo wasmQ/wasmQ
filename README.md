@@ -63,6 +63,11 @@ docker logout ghcr.io
 
 You can also download precompiled binaries from the [GitHub Releases](https://github.com/wasmQ/wasmQ/releases) page.
 
+## Network access
+
+Tasks need a grant to open TCP connections, for protocols such as SMTP or SFTP. See
+[Network access](docs/src/network.md).
+
 ## Secrets
 
 Jobs can refer to API keys and passwords by name instead of storing them. See
