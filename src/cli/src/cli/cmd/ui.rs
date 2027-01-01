@@ -1,6 +1,8 @@
 mod app;
 mod components;
 mod pages;
+#[cfg(test)]
+mod secrets_tests;
 
 use std::io::{IsTerminal, stdin, stdout};
 use std::thread;

@@ -22,3 +22,6 @@ tokio = { workspace = true }
 wasmtime = { workspace = true }
 wasmtime-wasi =  { workspace = true }
 wasmtime-wasi-http = { workspace = true, features = ["component-model-async"] }
+
+wasmq = { workspace = true }
+wasmq-secret = { workspace = true }

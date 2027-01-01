@@ -20,6 +20,7 @@ humantime = { workspace = true }
 clap = { workspace = true, features = ["env", "derive", "std"] }
 include_dir = { workspace = true }
 ratatui = { workspace = true }
+rpassword = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -36,4 +37,10 @@ wasmq-executor = { workspace = true }
 wasmq-ipc = { workspace = true }
 wasmq-repository = { workspace = true }
 wasmq-scheduler = { workspace = true }
+wasmq-secret = { workspace = true }
 wasmq-storage = { workspace = true }
+
+[dev-dependencies]
+wat = "1.0"
+age = { workspace = true }
+async-trait = { workspace = true }

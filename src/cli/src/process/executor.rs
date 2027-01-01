@@ -14,6 +14,9 @@ use wasmq::proto::task::TaskIdentifier;
 use wasmq_executor::Executor;
 use wasmq_ipc::client::{SchedulerClient, StorageClient};
 use wasmq_repository::TaskRepository;
+use wasmq_secret::{AgeFileStore, SecretStore};
+
+use crate::utils::wasmq_home;
 
 const RESUBSCRIBE_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -23,14 +26,26 @@ pub struct ExecutorProcess {
     storage: StorageClient,
     executor: Arc<Executor>,
     repository: TaskRepository,
+    secrets: Arc<dyn SecretStore>,
     cache: Arc<RwLock<HashMap<TaskIdentifier, Bytes>>>,
 }
 
 impl ExecutorProcess {
     pub async fn new(socket_dir: &Path, id: u32) -> Result<Self> {
+        let repository = TaskRepository::local().await?;
+        let secrets = Arc::new(AgeFileStore::from_env(wasmq_home()?)?);
+
+        Self::with(socket_dir, id, repository, secrets)
+    }
+
+    pub(crate) fn with(
+        socket_dir: &Path,
+        id: u32,
+        repository: TaskRepository,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Result<Self> {
         let cache = Arc::new(RwLock::new(HashMap::new()));
         let executor = Arc::new(Executor::new());
-        let repository = TaskRepository::local().await?;
         let scheduler = SchedulerClient::new(socket_dir)?;
         let storage = StorageClient::new(socket_dir)?;
 
@@ -40,6 +55,7 @@ impl ExecutorProcess {
             storage,
             executor,
             repository,
+            secrets,
             cache,
         })
     }
@@ -106,7 +122,6 @@ impl ExecutorProcess {
         let tid = job.task.clone();
         let exid = self.id;
         let job_id = job.id;
-        let args = job.args.clone();
         let task = match self.get_or_load_module(&tid).await {
             Ok(m) => m,
             Err(err) => {
@@ -122,17 +137,19 @@ impl ExecutorProcess {
             }
         };
 
-        let args_bytes: Bytes = serde_json::to_vec(&args)?.into();
+        let secrets = Arc::clone(&self.secrets);
 
         tokio::spawn(async move {
             debug!(%job_id, %tid, %exid, "Executing Job");
 
-            let result = executor.run(task, args_bytes).await;
+            let result = executor
+                .run_job(task, &job.args, &tid, secrets.as_ref())
+                .await;
             let job_result = match result {
                 Ok(output) => JobResult::Success(output),
                 Err(err) => {
-                    error!(?err, %job_id, "Job execution failed");
-                    JobResult::Failure(err.to_string())
+                    error!(err = %err.details, %job_id, "Job execution failed");
+                    JobResult::Failure(err.message)
                 }
             };
 

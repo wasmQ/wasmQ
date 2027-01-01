@@ -63,6 +63,11 @@ docker logout ghcr.io
 
 You can also download precompiled binaries from the [GitHub Releases](https://github.com/wasmQ/wasmQ/releases) page.
 
+## Secrets
+
+Jobs can refer to API keys and passwords by name instead of storing them. See
+[Secrets](docs/src/secrets.md), including what this does not protect against.
+
 ## Development
 
 ### Pre-requisites
