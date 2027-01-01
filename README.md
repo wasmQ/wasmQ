@@ -59,6 +59,17 @@ You can fix this by logging out usinc the following command:
 docker logout ghcr.io
 ```
 
+### Helm
+
+Install on Kubernetes with the chart published to GitHub Container Registry, replacing `<version>`
+with a release version without the leading `v`:
+
+```bash
+helm install wasmq oci://ghcr.io/wasmq/charts/wasmq --version <version>
+```
+
+See [Kubernetes](docs/src/kubernetes.md) to connect, configure and uninstall.
+
 ### GitHub Releases
 
 You can also download precompiled binaries from the [GitHub Releases](https://github.com/wasmQ/wasmQ/releases) page.
