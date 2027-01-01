@@ -53,7 +53,7 @@ Error response from daemon: Head "https://ghcr.io/v2/wasmq/wasmq/manifests/lates
 ```
 
 This is likely to be related to GHCR Credentials in your environment.
-You can fix this by logging out usinc the following command:
+You can fix this by logging out using the following command:
 
 ```bash
 docker logout ghcr.io
@@ -94,5 +94,5 @@ Jobs can refer to API keys and passwords by name instead of storing them. See
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE.md) file for details.
+This project is licensed under the MIT License - see the [LICENSE-MIT](LICENSE-MIT.md) file for details.
 This project is also licensed under the Apache License 2.0 - see the [LICENSE-APACHE](LICENSE-APACHE.md) file for details.
