@@ -12,6 +12,10 @@ name = "wasmq_executor"
 path = "src/lib.rs"
 
 [dependencies]
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+rustix = { workspace = true, features = ["time"] }
 anyhow = { workspace = true }
 bytes = { workspace = true }
 clap = { workspace = true }

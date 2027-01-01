@@ -13,9 +13,13 @@ use clap::Parser;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 use tokio::sync::mpsc::{Receiver, Sender, channel};
+use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval, timeout};
 
+use ulid::Ulid;
+
 use wasmq::client::Client;
+use wasmq::proto::job::JobDetails;
 
 use self::app::{App, Update};
 use crate::process::pid_file::running_pid;
@@ -23,6 +27,7 @@ use crate::utils::{shutdown_signal, wasmq_home};
 
 const URL: &str = "http://localhost:9276";
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const DETAILS_INTERVAL: Duration = Duration::from_secs(1);
 const POLL_TIMEOUT: Duration = Duration::from_secs(5);
 const REDRAW_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -47,12 +52,19 @@ async fn run(mut terminal: DefaultTerminal) -> Result<()> {
     let mut app = App::new(URL);
     let mut events = read_events();
     let mut updates = poll_updates();
+    let (open_job, opened) = watch::channel(None);
+    let mut details = poll_details(opened);
     // Keeps relative times current between updates
     let mut redraw = interval(REDRAW_INTERVAL);
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
 
     while !app.should_quit() {
+        open_job.send_if_modified(|open| {
+            let changed = *open != app.open_job();
+            *open = app.open_job();
+            changed
+        });
         terminal.draw(|frame| pages::draw(frame, &mut app))?;
 
         tokio::select! {
@@ -61,6 +73,7 @@ async fn run(mut terminal: DefaultTerminal) -> Result<()> {
                 _ => {}
             },
             Some(update) = updates.recv() => app.on_update(update),
+            Some((id, details)) = details.recv() => app.on_details(id, details),
             _ = redraw.tick() => {}
             _ = &mut shutdown => break,
         }
@@ -91,6 +104,42 @@ fn read_events() -> Receiver<std::io::Result<Event>> {
 fn poll_updates() -> Receiver<Update> {
     let (tx, rx) = channel(1);
     tokio::spawn(poll(tx));
+    rx
+}
+
+type Details = (Ulid, Result<JobDetails, String>);
+
+/// Polls what's known about the open Job, starting as soon as one is opened
+fn poll_details(mut opened: watch::Receiver<Option<Ulid>>) -> Receiver<Details> {
+    let (tx, rx) = channel(1);
+
+    tokio::spawn(async move {
+        let client = Client::new(URL);
+        let mut interval = interval(DETAILS_INTERVAL);
+        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {}
+                changed = opened.changed() => if changed.is_err() {
+                    break;
+                },
+            }
+
+            let Some(id) = *opened.borrow_and_update() else {
+                continue;
+            };
+            let details = match timeout(POLL_TIMEOUT, client.api.v0.jobs.details(id)).await {
+                Ok(result) => result.map_err(|err| format!("{err:#}")),
+                Err(_) => Err(format!("No response after {POLL_TIMEOUT:?}")),
+            };
+
+            if tx.send((id, details)).await.is_err() {
+                break;
+            }
+        }
+    });
+
     rx
 }
 

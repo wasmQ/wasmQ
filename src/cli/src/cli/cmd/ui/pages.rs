@@ -20,7 +20,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     match app.view {
         View::Jobs => jobs::draw(frame, app, &template),
-        View::Job { id, scroll } => job::draw(frame, app, &template, id, scroll),
+        View::Job { id, tab, scroll } => job::draw(frame, app, &template, id, tab, scroll),
     }
 }
 
@@ -56,7 +56,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::KeyCode;
 
-    use wasmq::proto::job::JobStatus;
+    use wasmq::proto::job::{JobDetails, JobStatus, JobTelemetry, Sample};
 
     use super::super::app::Update;
     use super::super::app::tests::{app, job, press};
@@ -77,10 +77,65 @@ mod tests {
             assert!(screen.contains(text), "{text} is missing in:\n{screen}");
         }
 
-        press(&mut app, &[KeyCode::Enter, KeyCode::Char('G')]);
-        let screen = render(&mut app, 130, 12);
-        assert!(screen.contains("claimed_by"), "{screen}");
-        assert!(matches!(app.view, View::Job { scroll, .. } if scroll < 100));
+        press(&mut app, &[KeyCode::Enter]);
+        let screen = render(&mut app, 130, 24);
+        for text in [
+            "Arguments",
+            "Permissions",
+            "wasmq/http@0.1.0",
+            "Logs",
+            "Stats",
+        ] {
+            assert!(screen.contains(text), "{text} is missing in:\n{screen}");
+        }
+    }
+
+    #[test]
+    fn shows_details_of_a_job_on_any_width() {
+        let mut running = job(1, "greet", JobStatus::Running);
+        running.args = serde_json::json!({ "key": "$secret.api_key", "count": 3 });
+        let id = running.id;
+        let mut app = app(vec![running]);
+        press(&mut app, &[KeyCode::Enter]);
+        app.on_details(
+            id,
+            Ok(JobDetails {
+                telemetry: JobTelemetry {
+                    logs: (0..100).map(|n| format!("line {n}\n")).collect(),
+                    logs_truncated: false,
+                    samples: vec![Sample::default()],
+                },
+                network: vec!["smtp.test:587".into()],
+            }),
+        );
+
+        for width in [140, 60] {
+            let screen = render(&mut app, width, 40);
+            for text in [
+                "\"count\"",
+                "secret",
+                "api_key",
+                "network",
+                "smtp.test:587",
+                "line 99",
+            ] {
+                assert!(screen.contains(text), "{text} is missing in:\n{screen}");
+            }
+        }
+
+        press(&mut app, &[KeyCode::Char('g')]);
+        assert!(render(&mut app, 140, 40).contains("line 0"));
+        press(&mut app, &[KeyCode::Char(']')]);
+        let screen = render(&mut app, 140, 50);
+        for text in ["CPU", "Memory", "Disk", "Network"] {
+            assert!(screen.contains(text), "{text} is missing in:\n{screen}");
+        }
+
+        press(&mut app, &[KeyCode::Char('[')]);
+        assert!(render(&mut app, 140, 40).contains("line 0"));
+        for (width, height) in [(1, 1), (10, 3), (99, 12), (300, 80)] {
+            render(&mut app, width, height);
+        }
     }
 
     #[test]

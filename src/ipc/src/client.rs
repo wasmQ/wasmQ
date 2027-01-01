@@ -7,14 +7,15 @@ use tonic::transport::Channel;
 use tonic::{Status, Streaming};
 use ulid::Ulid;
 
-use wasmq::proto::job::{Job, JobQuery, JobResult};
+use wasmq::proto::job::{Job, JobQuery, JobResult, JobTelemetry};
 
 use crate::MAX_MESSAGE_SIZE;
 use crate::proto::scheduler_service_client::SchedulerServiceClient;
 use crate::proto::storage_service_client::StorageServiceClient;
 use crate::proto::{
-    ClaimJobRequest, CompleteJobRequest, ListExecutorsRequest, PingRequest, ReleaseJobRequest,
-    StartJobRequest, StoreJobRequest, SubscribeRequest, SubscribeResponse,
+    ClaimJobRequest, CompleteJobRequest, GetTelemetryRequest, ListExecutorsRequest, PingRequest,
+    ReleaseJobRequest, StartJobRequest, StoreJobRequest, StoreTelemetryRequest, SubscribeRequest,
+    SubscribeResponse,
 };
 use crate::transport::{Server, connect};
 
@@ -129,6 +130,41 @@ impl StorageClient {
             .map_err(into_error)?;
 
         Ok(())
+    }
+}
+
+impl StorageClient {
+    pub async fn store_telemetry(&self, job_id: Ulid, telemetry: &JobTelemetry) -> Result<()> {
+        let request = StoreTelemetryRequest {
+            job_id: job_id.to_string(),
+            telemetry_json: serde_json::to_string(telemetry)?,
+        };
+        self.inner
+            .clone()
+            .store_telemetry(request)
+            .await
+            .map_err(into_error)?;
+
+        Ok(())
+    }
+
+    /// Returns `None` if the job never ran
+    pub async fn get_telemetry(&self, job_id: Ulid) -> Result<Option<JobTelemetry>> {
+        let request = GetTelemetryRequest {
+            job_id: job_id.to_string(),
+        };
+        let response = self
+            .inner
+            .clone()
+            .get_telemetry(request)
+            .await
+            .map_err(into_error)?;
+
+        response
+            .into_inner()
+            .telemetry_json
+            .map(|json| serde_json::from_str(&json).context("Invalid telemetry"))
+            .transpose()
     }
 }
 

@@ -239,6 +239,28 @@ impl super::Backend for SqliteBackend {
         Ok(())
     }
 
+    async fn store_telemetry(&self, job_id: Ulid, telemetry: String) -> Result<()> {
+        sqlx::query(
+            r#"INSERT INTO job_telemetry (job_id, telemetry) VALUES (?, ?)
+                ON CONFLICT (job_id) DO UPDATE SET telemetry = excluded.telemetry"#,
+        )
+        .bind(job_id.to_string())
+        .bind(telemetry)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    async fn find_telemetry(&self, job_id: Ulid) -> Result<Option<String>> {
+        let telemetry = sqlx::query_scalar("SELECT telemetry FROM job_telemetry WHERE job_id = ?")
+            .bind(job_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+
+        Ok(telemetry)
+    }
+
     async fn claim_job(&self, job_id: Ulid, claimed_by: String) -> Result<Option<Job>> {
         sqlx::query_as::<_, JobRecord>(
             r#"

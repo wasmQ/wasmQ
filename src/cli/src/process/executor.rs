@@ -6,13 +6,15 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use tokio::sync::RwLock;
-use tokio::time::sleep;
+use tokio::time::{MissedTickBehavior, interval, sleep};
 use tracing::{debug, error, warn};
+use ulid::Ulid;
 
 use wasmq::proto::job::{Job, JobResult};
 use wasmq::proto::task::TaskIdentifier;
 use wasmq_executor::Executor;
 use wasmq_executor::network::NetworkGrants;
+use wasmq_executor::probe::Probe;
 use wasmq_ipc::client::{SchedulerClient, StorageClient};
 use wasmq_repository::TaskRepository;
 use wasmq_secret::{AgeFileStore, SecretStore};
@@ -20,6 +22,7 @@ use wasmq_secret::{AgeFileStore, SecretStore};
 use crate::utils::wasmq_home;
 
 const RESUBSCRIBE_INTERVAL: Duration = Duration::from_secs(1);
+const TELEMETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct ExecutorProcess {
     id: u32,
@@ -154,9 +157,23 @@ impl ExecutorProcess {
 
             debug!(%job_id, %tid, %exid, "Executing Job");
 
-            let result = executor
-                .run_job(task, &job.args, &tid, secrets.as_ref(), &network)
-                .await;
+            let probe = Probe::default();
+            let run = executor.run_job(task, &job.args, &tid, secrets.as_ref(), &network, &probe);
+            tokio::pin!(run);
+            // The first tick is immediate, which clears what an earlier attempt left
+            let mut ticks = interval(TELEMETRY_INTERVAL);
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+            let result = loop {
+                tokio::select! {
+                    biased;
+                    _ = ticks.tick() => publish(&storage, job_id, &probe).await,
+                    result = &mut run => break result,
+                }
+            };
+            // Before completing, so it's there once the Job shows as finished
+            publish(&storage, job_id, &probe).await;
+
             let job_result = match result {
                 Ok(output) => JobResult::Success(output),
                 Err(err) => {
@@ -171,5 +188,12 @@ impl ExecutorProcess {
         });
 
         Ok(())
+    }
+}
+
+/// Losing telemetry doesn't fail the Job
+async fn publish(storage: &StorageClient, job_id: Ulid, probe: &Probe) {
+    if let Err(err) = storage.store_telemetry(job_id, &probe.sample()).await {
+        warn!(?err, %job_id, "Failed to store telemetry");
     }
 }

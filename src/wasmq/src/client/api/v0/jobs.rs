@@ -7,7 +7,8 @@ use serde_json::Value;
 use ulid::Ulid;
 
 use crate::client::HttpClient;
-use crate::proto::{job::Job, task::TaskIdentifier};
+use crate::proto::job::{Job, JobDetails};
+use crate::proto::task::TaskIdentifier;
 
 #[derive(Debug, Serialize)]
 pub struct CreateJobRequest {
@@ -63,6 +64,27 @@ impl ApiV0Jobs {
             let jobs = response.json::<Vec<Job>>().await?;
             return Ok(jobs);
         }
+        let status = response.status();
+        let error_text = response.text().await?;
+
+        bail!("Request failed with status {}: {}", status, error_text)
+    }
+
+    pub async fn details(&self, id: Ulid) -> Result<JobDetails> {
+        let response = self
+            .http_client
+            .client
+            .get(format!(
+                "{}/api/v0/jobs/{id}/details",
+                self.http_client.base_url
+            ))
+            .send()
+            .await?;
+
+        if response.status().is_success() {
+            return Ok(response.json::<JobDetails>().await?);
+        }
+
         let status = response.status();
         let error_text = response.text().await?;
 

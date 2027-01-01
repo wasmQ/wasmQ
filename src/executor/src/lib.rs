@@ -1,4 +1,5 @@
 pub mod network;
+pub mod probe;
 mod runtime;
 
 use std::collections::HashSet;
@@ -12,6 +13,7 @@ use wasmq::proto::task::TaskIdentifier;
 use wasmq_secret::{SecretStore, remember_for_logs, resolve};
 
 use self::network::NetworkGrants;
+use self::probe::Probe;
 use self::runtime::wasmtime::WasmtimeRuntime;
 
 /// Why a Job failed. Secret values are already redacted from both fields.
@@ -48,7 +50,8 @@ impl Executor {
 
     /// Runs a module without access to sockets
     pub async fn run(&self, module: Bytes, input: Bytes) -> Result<Value> {
-        self.run_connected(module, input, HashSet::new()).await
+        self.run_connected(module, input, HashSet::new(), Probe::default())
+            .await
     }
 
     async fn run_connected(
@@ -56,11 +59,13 @@ impl Executor {
         module: Bytes,
         input: Bytes,
         addresses: HashSet<SocketAddr>,
+        probe: Probe,
     ) -> Result<Value> {
         match &self.runtime {
             Runtime::Wasm(runtime) => {
                 let runtime = runtime.clone();
-                tokio::spawn(async move { runtime.execute(module, input, addresses).await }).await?
+                tokio::spawn(async move { runtime.execute(module, input, addresses, probe).await })
+                    .await?
             }
         }
     }
@@ -75,6 +80,7 @@ impl Executor {
         task: &TaskIdentifier,
         secrets: &dyn SecretStore,
         network: &NetworkGrants,
+        probe: &Probe,
     ) -> Result<Value, JobError> {
         let addresses = network
             .addresses(task, &module)
@@ -90,9 +96,16 @@ impl Executor {
         let redactor = resolved.redactor;
         remember_for_logs(&redactor);
 
+        probe.redact(redactor.clone());
+
         let input = resolved.args.to_string().into();
 
-        match self.run_connected(module, input, addresses).await {
+        let output = self
+            .run_connected(module, input, addresses, probe.clone())
+            .await;
+        probe.finish();
+
+        match output {
             Ok(output) => Ok(redactor.value(output)),
             Err(err) => Err(JobError {
                 message: redactor.text(&err.to_string()),

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
-use wasmq::proto::job::{Job, JobQuery, JobResult};
+use wasmq::proto::job::{Job, JobDetails, JobQuery, JobResult};
 use wasmq::proto::task::TaskIdentifier;
 use wasmq_executor::network::NetworkGrants;
 use wasmq_ipc::client::StorageClient;
@@ -29,6 +29,7 @@ use wasmq_repository::backend::Backend;
 use wasmq_secret::{AgeFileStore, RedactingWriter, SecretStore};
 use wasmq_storage::Storage;
 
+use super::app::{JobScroll, Tab};
 use super::components::molecules::job_row;
 use super::components::organisms::JobDetail;
 use crate::process::executor::ExecutorProcess;
@@ -208,14 +209,20 @@ fn success(job: &Job) -> &Value {
 }
 
 /// What `job view` prints, and what the UI draws
-fn shown(job: &Job) -> String {
+fn shown(job: &Job, details: JobDetails) -> String {
     let area = Rect::new(0, 0, 400, 100);
     let mut buffer = Buffer::empty(area);
-    JobDetail {
-        id: job.id,
-        job: Some(job),
+    let details = Ok(details);
+
+    for tab in Tab::ALL {
+        JobDetail {
+            job: Some(job),
+            details: Some(&details),
+            tab,
+        }
+        .render(area, &mut buffer, &mut JobScroll::default());
     }
-    .render(area, &mut buffer, &mut 0);
+
     let detail: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
 
     let mut buffer = Buffer::empty(area);
@@ -297,7 +304,14 @@ async fn secret_values_are_never_stored_or_shown() {
     jobs.push(removed);
 
     let mut everything = wasmq.disk();
-    everything.extend(jobs.iter().map(shown));
+    for job in &jobs {
+        let telemetry = wasmq.storage.get_telemetry(job.id).await.unwrap();
+        let details = JobDetails {
+            telemetry: telemetry.expect("telemetry is stored"),
+            network: Vec::new(),
+        };
+        everything.push_str(&shown(job, details));
+    }
     let logs = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
     assert!(logs.contains("Job execution failed"), "logs were captured");
     assert!(everything.contains("$secret.api_key"), "the search works");

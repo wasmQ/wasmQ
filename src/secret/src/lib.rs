@@ -15,7 +15,7 @@ use wasmq::proto::task::TaskIdentifier;
 
 pub use backend::{AgeFileStore, KEY_FILE_ENV};
 pub use redact::{RedactingWriter, Redactor, redact_line, remember_for_logs};
-pub use resolve::{REFERENCE_PREFIX, Resolved, resolve};
+pub use resolve::{REFERENCE_PREFIX, Resolved, references, resolve};
 
 /// Errors name secrets, and never carry their values
 #[derive(Debug, Error)]

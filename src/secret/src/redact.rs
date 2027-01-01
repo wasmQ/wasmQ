@@ -74,6 +74,21 @@ impl Redactor {
         output
     }
 
+    /// Redacts text which may end in the middle of a value, by also dropping
+    /// as much of the end as an incomplete value could take
+    pub fn partial_text(&self, text: &str) -> String {
+        let mut output = self.text(text);
+        let longest = self.patterns.iter().map(String::len).max().unwrap_or(0);
+        let mut end = output.len().saturating_sub(longest.saturating_sub(1));
+
+        while !output.is_char_boundary(end) {
+            end -= 1;
+        }
+
+        output.truncate(end);
+        output
+    }
+
     /// Redacts strings, object keys and numbers
     pub fn value(&self, value: Value) -> Value {
         if self.patterns.is_empty() {
@@ -161,6 +176,17 @@ mod tests {
         assert_eq!(redactor.text(&json), r#"{"key":"[REDACTED]"}"#);
         let debug = format!("{:?}", "pa\"ss\nword");
         assert_eq!(redactor.text(&debug), "\"[REDACTED]\"");
+    }
+
+    #[test]
+    fn withholds_an_incomplete_value() {
+        let redactor = Redactor::new(["secret"]);
+
+        assert_eq!(
+            redactor.partial_text("a secret, then secr"),
+            "a [REDACTED], then"
+        );
+        assert_eq!(Redactor::default().partial_text("abc"), "abc");
     }
 
     #[test]

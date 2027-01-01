@@ -4,7 +4,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::TableState;
 use ulid::Ulid;
 
-use wasmq::proto::job::{Job, JobStatus};
+use wasmq::proto::job::{Job, JobDetails, JobStatus};
 
 const PAGE: usize = 10;
 
@@ -21,7 +21,41 @@ pub enum Connection {
 
 pub enum View {
     Jobs,
-    Job { id: Ulid, scroll: u16 },
+    Job {
+        id: Ulid,
+        tab: Tab,
+        scroll: JobScroll,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Logs,
+    Stats,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 2] = [Tab::Logs, Tab::Stats];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Tab::Logs => "Logs",
+            Tab::Stats => "Stats",
+        }
+    }
+
+    /// The tab `steps` to the right, wrapping around
+    fn step(self, steps: usize) -> Tab {
+        Self::ALL[(self as usize + steps) % Self::ALL.len()]
+    }
+}
+
+/// Lines scrolled on the Job page. Rendering limits them to the last line.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JobScroll {
+    pub args: u16,
+    /// `None` follows the end of the logs
+    pub logs: Option<usize>,
 }
 
 pub struct App {
@@ -33,6 +67,8 @@ pub struct App {
     pub is_typing_filter: bool,
     pub show_completed: bool,
     pub table: TableState,
+    /// Of the Job which was last opened
+    details: Option<(Ulid, Result<JobDetails, String>)>,
     /// Newest first
     jobs: Vec<Job>,
     /// Tracked by ID so that the selection stays on its job when the list changes
@@ -51,6 +87,7 @@ impl App {
             is_typing_filter: false,
             show_completed: false,
             table: TableState::default(),
+            details: None,
             jobs: Vec::new(),
             selected: None,
             quit: false,
@@ -63,6 +100,26 @@ impl App {
 
     pub fn job(&self, id: Ulid) -> Option<&Job> {
         self.jobs.iter().find(|job| job.id == id)
+    }
+
+    /// The Job whose page is open
+    pub fn open_job(&self) -> Option<Ulid> {
+        match self.view {
+            View::Job { id, .. } => Some(id),
+            View::Jobs => None,
+        }
+    }
+
+    /// `None` until they arrive
+    pub fn details(&self, id: Ulid) -> Option<&Result<JobDetails, String>> {
+        self.details
+            .as_ref()
+            .filter(|(of, _)| *of == id)
+            .map(|(_, details)| details)
+    }
+
+    pub fn on_details(&mut self, id: Ulid, details: Result<JobDetails, String>) {
+        self.details = Some((id, details));
     }
 
     /// Jobs which match the current filters
@@ -111,17 +168,23 @@ impl App {
 
         if self.is_typing_filter {
             self.on_filter_key(key.code);
-        } else if let View::Job { scroll, .. } = &mut self.view {
+        } else if let View::Job { tab, scroll, .. } = &mut self.view {
+            // Following starts again once rendering reaches the end
+            let logs = scroll.logs.unwrap_or(usize::MAX);
+
             match key.code {
                 KeyCode::Char('q') => self.quit = true,
                 KeyCode::Esc => self.view = View::Jobs,
-                KeyCode::Down | KeyCode::Char('j') => *scroll = scroll.saturating_add(1),
-                KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
-                KeyCode::PageDown => *scroll = scroll.saturating_add(PAGE as u16),
-                KeyCode::PageUp => *scroll = scroll.saturating_sub(PAGE as u16),
-                KeyCode::Home | KeyCode::Char('g') => *scroll = 0,
-                // The page limits it to the last line
-                KeyCode::End | KeyCode::Char('G') => *scroll = u16::MAX,
+                KeyCode::Char(']') => *tab = tab.step(1),
+                KeyCode::Char('[') => *tab = tab.step(Tab::ALL.len() - 1),
+                KeyCode::Char('J') => scroll.args = scroll.args.saturating_add(1),
+                KeyCode::Char('K') => scroll.args = scroll.args.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => scroll.logs = Some(logs.saturating_add(1)),
+                KeyCode::Up | KeyCode::Char('k') => scroll.logs = Some(logs.saturating_sub(1)),
+                KeyCode::PageDown => scroll.logs = Some(logs.saturating_add(PAGE)),
+                KeyCode::PageUp => scroll.logs = Some(logs.saturating_sub(PAGE)),
+                KeyCode::Home | KeyCode::Char('g') => scroll.logs = Some(0),
+                KeyCode::End | KeyCode::Char('G') => scroll.logs = None,
                 _ => {}
             }
         } else {
@@ -151,7 +214,11 @@ impl App {
             }
             KeyCode::Enter => {
                 if let Some(id) = self.selected {
-                    self.view = View::Job { id, scroll: 0 };
+                    self.view = View::Job {
+                        id,
+                        tab: Tab::Logs,
+                        scroll: JobScroll::default(),
+                    };
                 }
             }
             _ => {}
