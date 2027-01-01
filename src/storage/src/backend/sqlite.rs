@@ -246,7 +246,9 @@ impl super::Backend for SqliteBackend {
             SET
                 status = 'claimed',
                 claimed_at = CAST(strftime('%s','now') AS INTEGER),
-                claimed_by = ?
+                claimed_by = ?,
+                started_at = NULL,
+                completed_at = NULL
             WHERE
                 id = ?
                 AND status IN ('scheduled', 'failed')
@@ -260,6 +262,31 @@ impl super::Backend for SqliteBackend {
         .await?
         .map(Job::try_from)
         .transpose()
+    }
+
+    async fn start_job(&self, job_id: Ulid) -> Result<()> {
+        let started_at = into_unix_timestamp(SystemTime::now())?;
+        let update = sqlx::query(
+            r#"
+            UPDATE jobs
+            SET
+                status = 'running',
+                started_at = ?
+            WHERE
+                id = ?
+                AND status = 'claimed'
+            "#,
+        )
+        .bind(started_at)
+        .bind(job_id.to_string())
+        .execute(&self.pool)
+        .await?;
+
+        if update.rows_affected() == 0 {
+            bail!("Job is not claimed");
+        }
+
+        Ok(())
     }
 
     async fn release_job(&self, job_id: Ulid) -> Result<()> {
@@ -423,6 +450,30 @@ mod tests {
             .expect("job is claimable");
         assert_eq!(job.claimed_by.as_deref(), Some("b"));
         assert_eq!(job.attempts, 0);
+    }
+
+    #[tokio::test]
+    async fn start_records_time_of_each_attempt() {
+        let (backend, _dir) = make_backend().await;
+        let id = backend.create_job(make_job()).await.expect("create_job").id;
+
+        assert!(backend.start_job(id).await.is_err(), "not claimed");
+
+        backend.claim_job(id, "a".into()).await.expect("claim");
+        backend.start_job(id).await.expect("start");
+        assert!(backend.start_job(id).await.is_err(), "already running");
+        backend
+            .update_job_completed(id, JobResult::Failure("boom".into()))
+            .await
+            .expect("fail");
+
+        let retried = backend
+            .claim_job(id, "b".into())
+            .await
+            .expect("reclaim")
+            .expect("job is claimable");
+        assert!(retried.started_at.is_none());
+        assert!(retried.completed_at.is_none());
     }
 
     #[tokio::test]

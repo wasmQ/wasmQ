@@ -147,6 +147,11 @@ impl ExecutorProcess {
         let network = self.network.clone();
 
         tokio::spawn(async move {
+            // The Job still runs if this fails: it stays claimed, which accepts a result
+            if let Err(err) = storage.start_job(job_id).await {
+                warn!(?err, %job_id, "Failed to report job start to Storage");
+            }
+
             debug!(%job_id, %tid, %exid, "Executing Job");
 
             let result = executor

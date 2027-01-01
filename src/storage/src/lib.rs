@@ -15,7 +15,7 @@ use wasmq_ipc::proto::storage_service_server::{StorageService, StorageServiceSer
 use wasmq_ipc::proto::{
     ClaimJobRequest, ClaimJobResponse, CompleteJobRequest, CompleteJobResponse, PingRequest,
     PingResponse, QueryJobsRequest, QueryJobsResponse, ReleaseJobRequest, ReleaseJobResponse,
-    StoreJobRequest, StoreJobResponse,
+    StartJobRequest, StartJobResponse, StoreJobRequest, StoreJobResponse,
 };
 
 use crate::backend::Backend;
@@ -116,6 +116,20 @@ impl StorageService for Storage {
         Ok(Response::new(ReleaseJobResponse {}))
     }
 
+    async fn start_job(
+        &self,
+        request: Request<StartJobRequest>,
+    ) -> Result<Response<StartJobResponse>, Status> {
+        let id = parse_id(&request.into_inner().job_id)?;
+
+        self.backend
+            .start_job(id)
+            .await
+            .map_err(|err| Status::internal(format!("Failed to start job {id}: {err}")))?;
+
+        Ok(Response::new(StartJobResponse {}))
+    }
+
     async fn complete_job(
         &self,
         request: Request<CompleteJobRequest>,
@@ -197,6 +211,7 @@ mod tests {
         assert!(client.claim_job(id, "b".into()).await.unwrap().is_some());
 
         let result = JobResult::Success(json!(42));
+        client.start_job(id).await.unwrap();
         client.complete_job(id, result.clone()).await.unwrap();
         assert!(client.complete_job(id, result.clone()).await.is_err());
 
