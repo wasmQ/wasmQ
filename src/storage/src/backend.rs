@@ -14,6 +14,8 @@ pub trait Backend: Send + Sync {
     async fn update_job_completed(&self, id: Ulid, result: JobResult) -> Result<()>;
     /// Claims a job. Returns `None` if it's already taken, finished or out of attempts.
     async fn claim_job(&self, job_id: Ulid, claimed_by: String) -> Result<Option<Job>>;
+    /// Marks a claimed job as running. Fails if the job is not currently claimed.
+    async fn start_job(&self, job_id: Ulid) -> Result<()>;
     /// Returns a claimed job to `scheduled`. Fails if the job is not currently claimed.
     async fn release_job(&self, job_id: Ulid) -> Result<()>;
 }

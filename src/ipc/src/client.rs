@@ -14,7 +14,7 @@ use crate::proto::scheduler_service_client::SchedulerServiceClient;
 use crate::proto::storage_service_client::StorageServiceClient;
 use crate::proto::{
     ClaimJobRequest, CompleteJobRequest, ListExecutorsRequest, PingRequest, ReleaseJobRequest,
-    StoreJobRequest, SubscribeRequest, SubscribeResponse,
+    StartJobRequest, StoreJobRequest, SubscribeRequest, SubscribeResponse,
 };
 use crate::transport::{Server, connect};
 
@@ -98,6 +98,19 @@ impl StorageClient {
         self.inner
             .clone()
             .release_job(request)
+            .await
+            .map_err(into_error)?;
+
+        Ok(())
+    }
+
+    pub async fn start_job(&self, job_id: Ulid) -> Result<()> {
+        let request = StartJobRequest {
+            job_id: job_id.to_string(),
+        };
+        self.inner
+            .clone()
+            .start_job(request)
             .await
             .map_err(into_error)?;
 
