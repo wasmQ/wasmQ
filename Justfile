@@ -6,6 +6,10 @@ default:
     @echo "No default task defined."
     just --list
 
+# Builds the `wasmq` binary for development (`target/debug/wasmq`)
+build *args:
+    cargo build --bin wasmq "$@"
+
 # Builds a example task into a WASM file (use `target` to build for `wasm32-wasip2`)
 build-task task target="wasm32-wasip3":
     rm ./{{task}}.wasm || true
