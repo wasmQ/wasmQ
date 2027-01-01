@@ -1,8 +1,12 @@
+use std::collections::HashSet;
+use std::net::SocketAddr;
+
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use serde_json::Value;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, Store};
+use wasmtime_wasi::sockets::SocketAddrUse;
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView, default_hooks};
 
@@ -44,7 +48,12 @@ impl WasmtimeRuntime {
         Self {}
     }
 
-    pub async fn execute(self, wasm_module: Bytes, input: Bytes) -> Result<Value> {
+    pub async fn execute(
+        self,
+        wasm_module: Bytes,
+        input: Bytes,
+        addresses: HashSet<SocketAddr>,
+    ) -> Result<Value> {
         let mut config = Config::new();
         config
             .wasm_component_model_async(true)
@@ -65,7 +74,7 @@ impl WasmtimeRuntime {
         let json_value =
             serde_json::from_slice::<Value>(&input).context("Failed to parse input JSON")?;
         let json = serde_json::to_string(&json_value).context("Failed to serialize input JSON")?;
-        let wasi = WasiCtx::builder().build();
+        let wasi = wasi_ctx(addresses);
         let state = ComponentRunStates {
             wasi_ctx: wasi,
             resource_table: ResourceTable::new(),
@@ -85,4 +94,30 @@ impl WasmtimeRuntime {
             Err(failure) => Err(anyhow::anyhow!("WASM module execution failed: {}", failure)),
         }
     }
+}
+
+/// Without any address, TCP and name lookup stay disabled, as by default
+fn wasi_ctx(addresses: HashSet<SocketAddr>) -> WasiCtx {
+    let mut builder = WasiCtx::builder();
+
+    if !addresses.is_empty() {
+        builder
+            .allow_tcp(true)
+            .allow_ip_name_lookup(true)
+            .socket_addr_check(move |address, usage| {
+                let allowed = match usage {
+                    SocketAddrUse::TcpConnect => addresses.contains(&SocketAddr::new(
+                        address.ip().to_canonical(),
+                        address.port(),
+                    )),
+                    // Connecting binds to any local address and port first
+                    SocketAddrUse::TcpBind => address.ip().is_unspecified() && address.port() == 0,
+                    _ => false,
+                };
+
+                Box::pin(async move { allowed })
+            });
+    }
+
+    builder.build()
 }

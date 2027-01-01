@@ -1,4 +1,8 @@
+pub mod network;
 mod runtime;
+
+use std::collections::HashSet;
+use std::net::SocketAddr;
 
 use anyhow::Result;
 use bytes::Bytes;
@@ -7,6 +11,7 @@ use serde_json::Value;
 use wasmq::proto::task::TaskIdentifier;
 use wasmq_secret::{SecretStore, remember_for_logs, resolve};
 
+use self::network::NetworkGrants;
 use self::runtime::wasmtime::WasmtimeRuntime;
 
 /// Why a Job failed. Secret values are already redacted from both fields.
@@ -41,11 +46,21 @@ impl Executor {
         }
     }
 
+    /// Runs a module without access to sockets
     pub async fn run(&self, module: Bytes, input: Bytes) -> Result<Value> {
+        self.run_connected(module, input, HashSet::new()).await
+    }
+
+    async fn run_connected(
+        &self,
+        module: Bytes,
+        input: Bytes,
+        addresses: HashSet<SocketAddr>,
+    ) -> Result<Value> {
         match &self.runtime {
             Runtime::Wasm(runtime) => {
                 let runtime = runtime.clone();
-                tokio::spawn(async move { runtime.execute(module, input).await }).await?
+                tokio::spawn(async move { runtime.execute(module, input, addresses).await }).await?
             }
         }
     }
@@ -59,7 +74,15 @@ impl Executor {
         args: &Value,
         task: &TaskIdentifier,
         secrets: &dyn SecretStore,
+        network: &NetworkGrants,
     ) -> Result<Value, JobError> {
+        let addresses = network
+            .addresses(task, &module)
+            .await
+            .map_err(|err| JobError {
+                message: err.to_string(),
+                details: format!("{err:?}"),
+            })?;
         let resolved = resolve(args, task, secrets).map_err(|err| JobError {
             message: err.to_string(),
             details: err.to_string(),
@@ -69,7 +92,7 @@ impl Executor {
 
         let input = resolved.args.to_string().into();
 
-        match self.run(module, input).await {
+        match self.run_connected(module, input, addresses).await {
             Ok(output) => Ok(redactor.value(output)),
             Err(err) => Err(JobError {
                 message: redactor.text(&err.to_string()),

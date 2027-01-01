@@ -1,5 +1,6 @@
 pub mod component;
 pub mod job;
+pub mod network;
 pub mod run;
 pub mod secret;
 pub mod status;
@@ -12,6 +13,7 @@ use clap::Parser;
 
 use crate::cli::cmd::component::ComponentCmd;
 use crate::cli::cmd::job::JobCmd;
+use crate::cli::cmd::network::NetworkCmd;
 use crate::cli::cmd::run::RunOpt;
 use crate::cli::cmd::secret::SecretCmd;
 use crate::cli::cmd::status::StatusOpt;
@@ -26,6 +28,9 @@ pub enum Cmd {
     /// Job management
     #[clap(subcommand)]
     Job(JobCmd),
+    /// Which Tasks may open TCP connections
+    #[clap(subcommand)]
+    Network(NetworkCmd),
     /// Runs an instance of wasmq's Hub
     Run(RunOpt),
     /// Secrets which Jobs can refer to by name
@@ -47,6 +52,7 @@ impl Cmd {
         match &self {
             Cmd::Component(cmd) => cmd.exec().await,
             Cmd::Job(cmd) => cmd.exec().await,
+            Cmd::Network(cmd) => cmd.exec().await,
             Cmd::Run(cmd) => cmd.exec().await,
             Cmd::Secret(cmd) => cmd.exec().await,
             Cmd::Status(cmd) => cmd.exec().await,
