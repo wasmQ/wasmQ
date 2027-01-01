@@ -18,7 +18,7 @@ pub struct TaskListOpt {}
 
 impl TaskListOpt {
     pub async fn exec(&self) -> Result<()> {
-        let client = Client::new("http://localhost:6283");
+        let client = Client::new("http://localhost:9276");
 
         match client.api.v0.tasks.retrieve().await {
             Ok(tasks) => {

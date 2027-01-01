@@ -17,7 +17,7 @@ pub struct TaskLoadOpt {
 impl TaskLoadOpt {
     pub async fn exec(&self) -> Result<()> {
         let wasm = read(&self.path).await?;
-        let client = Client::new("http://localhost:6283");
+        let client = Client::new("http://localhost:9276");
 
         match client.api.v0.tasks.create(&self.id, wasm).await {
             Ok(()) => {

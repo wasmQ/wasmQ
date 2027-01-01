@@ -56,7 +56,7 @@ mod test {
             base_path = "/tmp/wasmq_sys"
 
             [hub]
-            api_addr = "127.0.0.1:6283"
+            api_addr = "127.0.0.1:9276"
 
             [storage]
             backend = "Memory"

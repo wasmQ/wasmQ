@@ -14,12 +14,12 @@ Severity legend:
 
 ## 1. Architecture summary (for context)
 
-```
- CLI (wasmq job/task ...) ──HTTP──▶ Hub (axum, :6283)
-                                      │  Unix-socket IPC (JSON, one connection per message)
-              ┌───────────────────────┼─────────────────────────┐
-              ▼                       ▼                         ▼
-          Storage (SQLite)       Scheduler (BinaryHeap)    Executor(0..N) (Wasmtime)
+```mermaid
+flowchart TD
+    CLI["CLI (wasmq job/task ...)"] -->|HTTP| Hub["Hub (axum, :9276)"]
+    Hub -->|"Unix-socket IPC (JSON, one connection per message)"| Storage["Storage (SQLite)"]
+    Hub --> Scheduler["Scheduler (BinaryHeap)"]
+    Hub --> Executor["Executor(0..N) (Wasmtime)"]
 ```
 
 - `wasmq run` starts the Hub. The Hub re-executes its own binary to spawn the `component storage|scheduler|executor` child processes.
@@ -51,7 +51,7 @@ This has the same root cause as 2.1: the claim result is never checked. `load_sc
 ### 2.3 The HTTP API accepts unauthenticated uploads of arbitrary code on every interface
 `src/cli/src/server.rs:25`, `src/cli/src/server/api/v0/tasks/create.rs`, `src/executor/src/runtime/wasmtime.rs:62`
 
-- The server binds a **hardcoded `0.0.0.0:6283`** and ignores `config.hub.api_addr`, which defaults to `127.0.0.1`. The log line then prints the configured address, which is misleading.
+- The server binds a **hardcoded `0.0.0.0:9276`** and ignores `config.hub.api_addr`, which defaults to `127.0.0.1`. The log line then prints the configured address, which is misleading.
 - There is no authentication on any endpoint. Anyone who can reach the port can upload a `.wasm` (`POST /api/v0/tasks/...`) and schedule it (`POST /api/v0/jobs`).
 - Guests get **unrestricted outbound HTTP** through `wasi-http` with `default_hooks()`. That is SSRF into the internal network and into cloud metadata endpoints (`169.254.169.254`).
 
@@ -70,7 +70,7 @@ The Wasm sandbox protects the host filesystem, but an exposed instance is still 
 ### 2.5 Docker image cannot start
 `docker/Dockerfile:5`
 
-`ENTRYPOINT ["/opt/wasmq", "start"]`, but no `start` subcommand exists. The CLI has `run` (`src/cli/src/cli/cmd.rs:22`), and `hub start` is dead code (see 5.1). The published image and the README/quick-start instructions (`docker run -p 6283:6283 ...`) therefore fail right away.
+`ENTRYPOINT ["/opt/wasmq", "start"]`, but no `start` subcommand exists. The CLI has `run` (`src/cli/src/cli/cmd.rs:22`), and `hub start` is dead code (see 5.1). The published image and the README/quick-start instructions (`docker run -p 9276:9276 ...`) therefore fail right away.
 
 ---
 
@@ -216,7 +216,7 @@ Smaller points in the same code:
 - `JobStatus` uses PascalCase in serde (`"Scheduled"`), lowercase in the DB and CLI (`"scheduled"`), and query-string deserialization accepts only PascalCase. Add `#[serde(rename_all = "lowercase")]`.
 
 ### 4.8 CLI UX
-- `http://localhost:6283` is hardcoded in five commands. Add `--url` / `WASMQ_URL`.
+- `http://localhost:9276` is hardcoded in five commands. Add `--url` / `WASMQ_URL`.
 - Every subcommand prints errors and **exits 0** (`job new`, `job list`, `job view`, `task list`, `task load`). Scripts and CI cannot detect failures. Return the error instead.
 - `job view` error message says "Failed to list jobs".
 - `task new` builds the target dir from `self.name.name`, and namespace and version are ignored. The generated `Cargo.toml` is not templated with the task name.

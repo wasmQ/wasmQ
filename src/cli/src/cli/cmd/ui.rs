@@ -21,7 +21,7 @@ use self::app::{App, Update};
 use crate::process::pid_file::running_pid;
 use crate::utils::{shutdown_signal, wasmq_home};
 
-const URL: &str = "http://localhost:6283";
+const URL: &str = "http://localhost:9276";
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const POLL_TIMEOUT: Duration = Duration::from_secs(5);
 const REDRAW_INTERVAL: Duration = Duration::from_secs(1);

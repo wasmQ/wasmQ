@@ -30,7 +30,7 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 **Where:** `src/cli/src/server.rs:25`, `src/cli/src/server/api/v0/tasks/create.rs`, `src/executor/src/runtime/wasmtime.rs:62`
 
 **Issue:**
-- Server binds hardcoded `0.0.0.0:6283`, ignoring `config.hub.api_addr` (which defaults to `127.0.0.1`). The startup log even prints the *configured* address, misleading whoever's watching.
+- Server binds hardcoded `0.0.0.0:9276`, ignoring `config.hub.api_addr` (which defaults to `127.0.0.1`). The startup log even prints the *configured* address, misleading whoever's watching.
 - No auth on any endpoint — anyone reaching the port can upload a `.wasm` and schedule it for execution.
 - Guest code gets unrestricted outbound HTTP via `wasi-http`'s `default_hooks()` — SSRF into the internal network and cloud metadata endpoints (`169.254.169.254`).
 
@@ -52,7 +52,7 @@ Actionable checklist derived from [`ANALYSIS.md`](./ANALYSIS.md). Each item name
 ### [x] 1.5 Docker image cannot start
 **Where:** `docker/Dockerfile:5`
 
-**Issue:** `ENTRYPOINT ["/opt/wasmq", "start"]`, but no `start` subcommand exists — the CLI has `run` (`src/cli/src/cli/cmd.rs:22`); `hub start` is dead, uncompiled code (see 5.1). The published image and the README/quick-start `docker run -p 6283:6283 ...` instructions fail immediately.
+**Issue:** `ENTRYPOINT ["/opt/wasmq", "start"]`, but no `start` subcommand exists — the CLI has `run` (`src/cli/src/cli/cmd.rs:22`); `hub start` is dead, uncompiled code (see 5.1). The published image and the README/quick-start `docker run -p 9276:9276 ...` instructions fail immediately.
 
 **Fix:** Either change the entrypoint to `["/opt/wasmq", "run"]`, or finish wiring up `hub start` (5.1) and point the entrypoint at that instead if a distinct "long-running server" subcommand is preferred.
 
@@ -211,7 +211,7 @@ Smaller items, same file:
 - [ ] `JobStatus` serializes PascalCase but DB/CLI use lowercase, and query-string deserialization only accepts PascalCase — add `#[serde(rename_all = "lowercase")]` for consistency.
 
 ### [ ] 3.8 CLI UX
-- [ ] `http://localhost:6283` hardcoded in five commands — add `--url` / `WASMQ_URL` env var support.
+- [ ] `http://localhost:9276` hardcoded in five commands — add `--url` / `WASMQ_URL` env var support.
 - [ ] Every subcommand (`job new`, `job list`, `job view`, `task list`, `task load`) prints errors but exits 0 — return the error instead so scripts/CI can detect failure.
 - [ ] `job view`'s error message says "Failed to list jobs" — should say "Failed to view job" or similar.
 - [ ] `task new` ignores namespace/version from `self.name`, only uses `.name`; generated `Cargo.toml` isn't templated with the actual task name (ties into 3.9's placeholder issue).

@@ -31,7 +31,7 @@ pub struct JobNewOpt {
 impl JobNewOpt {
     pub async fn exec(&self) -> Result<()> {
         let scheduled_at = self.parse_scheduled_at()?;
-        let client = Client::new("http://localhost:6283");
+        let client = Client::new("http://localhost:9276");
 
         match client
             .api

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-API_URL="http://localhost:6283"
+API_URL="http://localhost:9276"
 
 echo "=== Creating Jobs ==="
 
