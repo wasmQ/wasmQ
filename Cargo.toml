@@ -16,6 +16,7 @@ repository = "https://github.com/wasmQ/wasmQ"
 readme = "./README.md"
 
 [workspace.dependencies]
+age = "0.13"
 anyhow = "1.0"
 async-trait = "0.1"
 axum = "0.8"
@@ -31,6 +32,7 @@ prost = "0.14"
 prost-types = "0.14"
 protox = "0.10"
 ratatui = "0.30"
+rpassword = "8.0"
 reqwest = "0.13"
 semver = { version = "1.0", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -42,6 +44,7 @@ rustix = "1.1"
 rustls = "0.23"
 tabled = "0.22"
 tempfile = "3.27"
+thiserror = "2.0"
 tokio = "1"
 tokio-stream = "0.1"
 toml = "1.1"
@@ -63,5 +66,6 @@ wasmq-ipc = { path = "./src/ipc" }
 wasmq = { path = "./src/wasmq" }
 wasmq-repository = { path = "./src/repository" }
 wasmq-scheduler = { path = "./src/scheduler" }
+wasmq-secret = { path = "./src/secret" }
 wasmq-storage = { path = "./src/storage" }
 wasmq-task = { path = "./src/task" }

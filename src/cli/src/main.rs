@@ -10,6 +10,8 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+use wasmq_secret::RedactingWriter;
+
 use crate::cli::Cli;
 use crate::cli::cmd::Cmd;
 
@@ -23,7 +25,9 @@ async fn main() -> Result<()> {
             EnvFilter::try_from_default_env().or_else(|_| EnvFilter::try_new("wasmq=info"))?;
 
         tracing_subscriber::registry()
-            .with(tracing_subscriber::fmt::layer())
+            .with(
+                tracing_subscriber::fmt::layer().with_writer(|| RedactingWriter(std::io::stdout())),
+            )
             .with(env_layer)
             .init();
     }
