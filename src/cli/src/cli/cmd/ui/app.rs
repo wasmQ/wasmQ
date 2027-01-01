@@ -19,6 +19,33 @@ pub enum Connection {
     Disconnected(String),
 }
 
+/// Which jobs are listed, by status
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Everything but completed jobs
+    Active,
+    Completed,
+    All,
+}
+
+impl Scope {
+    pub fn title(self) -> &'static str {
+        match self {
+            Scope::Active => "active",
+            Scope::Completed => "completed",
+            Scope::All => "all",
+        }
+    }
+
+    fn includes(self, status: &JobStatus) -> bool {
+        match self {
+            Scope::Active => *status != JobStatus::Completed,
+            Scope::Completed => *status == JobStatus::Completed,
+            Scope::All => true,
+        }
+    }
+}
+
 pub enum View {
     Jobs,
     Job {
@@ -67,7 +94,7 @@ pub struct App {
     pub view: View,
     pub filter: String,
     pub is_typing_filter: bool,
-    pub show_completed: bool,
+    pub scope: Scope,
     pub table: TableState,
     /// Of the Job which was last opened
     details: Option<(Ulid, Result<JobDetails, String>)>,
@@ -87,7 +114,7 @@ impl App {
             view: View::Jobs,
             filter: String::new(),
             is_typing_filter: false,
-            show_completed: false,
+            scope: Scope::Active,
             table: TableState::default(),
             details: None,
             jobs: Vec::new(),
@@ -130,7 +157,7 @@ impl App {
 
         self.jobs
             .iter()
-            .filter(|job| self.show_completed || job.status != JobStatus::Completed)
+            .filter(|job| self.scope.includes(&job.status))
             .filter(|job| {
                 [
                     job.id.to_string(),
@@ -206,10 +233,8 @@ impl App {
             KeyCode::Home | KeyCode::Char('g') => self.select(0),
             KeyCode::End | KeyCode::Char('G') => self.select(usize::MAX),
             KeyCode::Char('/') => self.is_typing_filter = true,
-            KeyCode::Char('a') => {
-                self.show_completed = !self.show_completed;
-                self.sync_selection();
-            }
+            KeyCode::Char('0') => self.toggle_scope(Scope::All),
+            KeyCode::Char('1') => self.toggle_scope(Scope::Completed),
             KeyCode::Esc => {
                 self.filter.clear();
                 self.sync_selection();
@@ -225,6 +250,16 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Goes back to the active jobs if `scope` is already the listed one
+    fn toggle_scope(&mut self, scope: Scope) {
+        self.scope = if self.scope == scope {
+            Scope::Active
+        } else {
+            scope
+        };
+        self.sync_selection();
     }
 
     fn on_filter_key(&mut self, key: KeyCode) {
@@ -309,7 +344,7 @@ pub mod tests {
     }
 
     #[test]
-    fn hides_completed_jobs_until_toggled() {
+    fn lists_jobs_by_scope() {
         let mut app = app(vec![
             job(1, "old", JobStatus::Failed),
             job(2, "done", JobStatus::Completed),
@@ -317,8 +352,12 @@ pub mod tests {
         ]);
         assert_eq!(names(&app), ["new", "old"]);
 
-        press(&mut app, &[KeyCode::Char('a')]);
+        press(&mut app, &[KeyCode::Char('0')]);
         assert_eq!(names(&app), ["new", "done", "old"]);
+        press(&mut app, &[KeyCode::Char('1')]);
+        assert_eq!(names(&app), ["done"]);
+        press(&mut app, &[KeyCode::Char('1')]);
+        assert_eq!(names(&app), ["new", "old"]);
     }
 
     #[test]

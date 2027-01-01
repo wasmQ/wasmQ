@@ -6,12 +6,13 @@ use crate::cli::cmd::ui::components::molecules::Breadcrumbs;
 use crate::cli::cmd::ui::components::organisms::JobsTable;
 use crate::cli::cmd::ui::components::templates::Browser;
 
-const JOBS_KEYS: [(&str, &str); 6] = [
+const JOBS_KEYS: [(&str, &str); 7] = [
     ("j/k", "Move"),
     ("enter", "View"),
     ("/", "Filter"),
     ("esc", "Clear filter"),
-    ("a", "Toggle completed"),
+    ("1", "Completed"),
+    ("0", "All jobs"),
     ("q", "Quit"),
 ];
 
@@ -26,7 +27,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, template: &Browser) {
     };
     let table = JobsTable {
         jobs: app.visible_jobs(),
-        scope: if app.show_completed { "all" } else { "active" },
+        scope: app.scope.title(),
         empty_message,
     };
     let mut state = app.table;
